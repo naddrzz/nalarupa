@@ -45,6 +45,7 @@ func (e *Engine) BeginTurnSnapshot() {
 	e.Agent.FixedTopBounds = nil
 	e.Agent.PreTurnScreenHashes = map[string]uint64{}
 	e.Agent.ScreenEvalRevisions = map[string]int{}
+	e.Agent.BestScreenSnapshots = map[string]*BestScreenSnapshot{}
 	if e.Doc == nil {
 		e.Agent.PreTurnVars = nil
 		e.Agent.PreTurnThemes = nil

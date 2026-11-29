@@ -1,11 +1,15 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"fmt"
+	"image"
+	"image/png"
 	"strings"
 
+	"github.com/naddrzz/nalarupa/core-go/a11y"
 	"github.com/naddrzz/nalarupa/core-go/engine"
 	"github.com/naddrzz/nalarupa/core-go/jsonv"
 	"github.com/naddrzz/nalarupa/core-go/typesafe"
@@ -163,17 +167,18 @@ func emitAutoReviseNote(e *engine.Engine, p *engine.Profile, screenName string, 
 	))
 }
 
-// evaluateSingleScreenPlan renders ONLY `plan.ID` to PNG, prepares it within TypeSafe's bounds, calls Jev,
-// and emits the UI score card. Must be called WITHOUT holding Engine.Lock.
+// evaluateSingleScreenPlan renders ONLY `plan.ID` to PNG, runs deterministic off-lock a11y + TypeSafe Jev
+// visual evaluation, applies monotonic rollback under EditGate+Lock if needed, and always closes tool_start
+// with a matching tool_done event. Must be called WITHOUT holding Engine.Lock.
 func evaluateSingleScreenPlan(
 	ctx context.Context,
 	e *engine.Engine,
 	prof *engine.Profile,
 	client *typesafe.Client,
 	minScore int,
-	plan engine.ScreenEvalPlan,
+	plan *engine.ScreenEvalPlan,
 	consumeRevision bool,
-) (dec *typesafe.Decision, attempt int, maxRevs int, canRevise bool, err error) {
+) (dec *typesafe.Decision, outcome engine.ScreenEvalOutcome, a11yMsgs []string, err error) {
 	evalID := fmt.Sprintf("ts_%x_%s", engine.NowMs(), plan.ID)
 	emitTypeSafeStart(e, prof, evalID, plan.Name, plan.ID)
 
@@ -181,13 +186,46 @@ func evaluateSingleScreenPlan(
 	if rastErr != nil {
 		msg := fmt.Sprintf("Could not render screen %q (%s) for TypeSafe AI evaluation: %s", plan.Name, plan.ID, rastErr)
 		emitTypeSafeDone(e, prof, evalID, plan.Name, plan.ID, msg, nil, true, nil, nil)
-		return nil, 0, 0, false, rastErr
+		return nil, outcome, nil, rastErr
 	}
+
+	var (
+		hasA11y        bool
+		a11yViolations int
+		a11yClasses    map[string]bool
+		a11yNodeIDs    map[string]bool
+		a11yVars       map[string]bool
+	)
+	if plan.AuditRoot != nil && len(plan.AuditFlats) > 0 {
+		var screenImg image.Image
+		if img, decErr := png.Decode(bytes.NewReader(rawPNG)); decErr == nil {
+			screenImg = img
+		}
+		rep := a11y.AuditScreen(plan.AuditRoot, plan.AuditLibs, plan.ID, plan.AuditFlats, screenImg, plan.Scale, plan.ViewX, plan.ViewY)
+		hasA11y = true
+		a11yViolations = rep.ViolationCount()
+		a11yClasses = rep.ClassSet()
+		a11yMsgs = rep.Messages()
+		a11yNodeIDs = map[string]bool{}
+		a11yVars = map[string]bool{}
+		for _, f := range rep.Findings {
+			if f.NodeID != "" {
+				a11yNodeIDs[f.NodeID] = true
+			}
+			for _, id := range f.NodeIDs {
+				a11yNodeIDs[id] = true
+			}
+			if f.VarName != "" && f.VarScope == "" {
+				a11yVars[f.VarName] = true
+			}
+		}
+	}
+
 	preparedPNG, _, _, prepErr := typesafe.PrepareScreenPNG(rawPNG)
 	if prepErr != nil {
 		msg := fmt.Sprintf("Could not prepare screen %q (%s) image for TypeSafe AI: %s", plan.Name, plan.ID, prepErr)
 		emitTypeSafeDone(e, prof, evalID, plan.Name, plan.ID, msg, nil, true, nil, nil)
-		return nil, 0, 0, false, prepErr
+		return nil, outcome, nil, prepErr
 	}
 	b64Thumb := base64.StdEncoding.EncodeToString(preparedPNG)
 
@@ -196,23 +234,33 @@ func evaluateSingleScreenPlan(
 		// Surface API failures as errors, never as fake scores or silent passes.
 		msg := fmt.Sprintf("TypeSafe AI visual check error on screen %q (%s): %s", plan.Name, plan.ID, err)
 		emitTypeSafeDone(e, prof, evalID, plan.Name, plan.ID, msg, []string{b64Thumb}, true, nil, nil)
-		return nil, 0, 0, false, err
+		return nil, outcome, nil, err
 	}
 
-	var sameDoc bool
+	unlockGate := e.EditGate()
 	e.Locked(func() {
-		attempt, maxRevs, canRevise, sameDoc = e.RecordScreenEvaluation(plan.SourceDoc, plan.ID, plan.Hash, dec, consumeRevision)
+		outcome = e.ApplyTypeSafeEvaluationResult(*plan, dec, a11yViolations, a11yClasses, hasA11y, a11yNodeIDs, a11yVars, consumeRevision)
 	})
-	if !sameDoc {
-		return nil, 0, 0, false, nil
+	unlockGate()
+
+	if !outcome.SameDoc || outcome.HashMismatch {
+		msg := fmt.Sprintf("Skipped recording TypeSafe AI result for %q (%s) because the document or screen changed while evaluating.", plan.Name, plan.ID)
+		emitTypeSafeDone(e, prof, evalID, plan.Name, plan.ID, msg, []string{b64Thumb}, true, nil, nil)
+		return nil, outcome, nil, nil
 	}
-	report := formatDecisionReport(plan.Name, plan.ID, dec, attempt, maxRevs, canRevise)
-	meta := decisionMetaJSON(plan.Name, plan.ID, dec, attempt, maxRevs, canRevise)
+
+	report := formatDecisionReport(plan.Name, plan.ID, dec, outcome.Attempt, outcome.MaxRevs, outcome.CanRevise)
+	if outcome.RolledBack && outcome.RollbackNote != "" {
+		report += "\n" + outcome.RollbackNote
+	}
+	meta := decisionMetaJSON(plan.Name, plan.ID, dec, outcome.Attempt, outcome.MaxRevs, outcome.CanRevise)
 	emitTypeSafeDone(e, prof, evalID, plan.Name, plan.ID, report, []string{b64Thumb}, false, meta, dec.ActionableIssues())
-	if canRevise {
-		emitAutoReviseNote(e, prof, plan.Name, dec.Score, dec.PassScore, attempt, maxRevs)
+	if outcome.RolledBack && outcome.RollbackNote != "" && prof != nil {
+		emit(e, *prof, "note", engine.Object("text", outcome.RollbackNote))
+	} else if outcome.CanRevise {
+		emitAutoReviseNote(e, prof, plan.Name, dec.Score, dec.PassScore, outcome.Attempt, outcome.MaxRevs)
 	}
-	return dec, attempt, maxRevs, canRevise, nil
+	return dec, outcome, a11yMsgs, nil
 }
 
 // RunTurnEndTypeSafeGate evaluates any newly created or edited screens owned by `p` at the end of an agent turn
@@ -239,26 +287,40 @@ func RunTurnEndTypeSafeGate(e *engine.Engine, p engine.Profile) string {
 	client := typesafe.NewClient(cfg.apiKey, cfg.baseURL, cfg.model)
 
 	var revisePrompts []string
-	for _, plan := range plans {
+	needRefresh := false
+	for i := 0; i < len(plans); i++ {
 		if ctx.Err() != nil {
 			return ""
 		}
+		if needRefresh {
+			var skip bool
+			e.Locked(func() {
+				plans[i], skip = e.RefreshScreenEvalPlan(plans[i])
+			})
+			if skip {
+				continue
+			}
+		}
+		plan := &plans[i]
 		if plan.CachedRevise != nil {
 			var attempt, maxRevs int
 			var allowed bool
 			e.Locked(func() { attempt, maxRevs, allowed = e.ConsumeCachedRevise(plan.SourceDoc, plan.ID) })
 			if allowed {
 				emitAutoReviseNote(e, &p, plan.Name, plan.CachedRevise.Score, plan.CachedRevise.PassScore, attempt, maxRevs)
-				revisePrompts = append(revisePrompts, formatRevisionDirective(plan.Name, plan.ID, plan.CachedRevise, attempt, maxRevs))
+				revisePrompts = append(revisePrompts, formatRevisionDirective(plan.Name, plan.ID, plan.CachedRevise, attempt, maxRevs, nil))
 			}
 			continue
 		}
-		dec, attempt, maxRevs, canRevise, err := evaluateSingleScreenPlan(ctx, e, &p, client, cfg.minScore, plan, cfg.autoRevise)
-		if err != nil || dec == nil {
+		dec, outcome, a11yMsgs, err := evaluateSingleScreenPlan(ctx, e, &p, client, cfg.minScore, plan, cfg.autoRevise)
+		if outcome.RolledBack {
+			needRefresh = true
+		}
+		if err != nil || dec == nil || outcome.RolledBack {
 			continue
 		}
-		if dec.Verdict != "pass" && canRevise {
-			revisePrompts = append(revisePrompts, formatRevisionDirective(plan.Name, plan.ID, dec, attempt, maxRevs))
+		if dec.Verdict != "pass" && outcome.CanRevise {
+			revisePrompts = append(revisePrompts, formatRevisionDirective(plan.Name, plan.ID, dec, outcome.Attempt, outcome.MaxRevs, a11yMsgs))
 		}
 	}
 
@@ -271,7 +333,7 @@ func RunTurnEndTypeSafeGate(e *engine.Engine, p engine.Profile) string {
 		strings.Join(revisePrompts, "\n\n")
 }
 
-func formatRevisionDirective(screenName, screenID string, dec *typesafe.Decision, attempt, maxRevs int) string {
+func formatRevisionDirective(screenName, screenID string, dec *typesafe.Decision, attempt, maxRevs int, a11yMsgs []string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "### Screen %q (`%s`) — Score: %d/100 (threshold ≥ %d/100 · auto-revision %d/%d)\n",
 		screenName, screenID, dec.Score, dec.PassScore, attempt, maxRevs)
@@ -279,6 +341,12 @@ func formatRevisionDirective(screenName, screenID string, dec *typesafe.Decision
 	b.WriteString("Apply concrete visual fixes on this screen:\n")
 	for _, iss := range dec.ActionableIssues() {
 		fmt.Fprintf(&b, "- %s\n", iss)
+	}
+	if len(a11yMsgs) > 0 {
+		b.WriteString("Deterministic accessibility fixes:\n")
+		for _, m := range a11yMsgs {
+			fmt.Fprintf(&b, "- %s\n", m)
+		}
 	}
 	return strings.TrimRight(b.String(), "\n")
 }

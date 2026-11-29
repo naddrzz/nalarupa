@@ -47,12 +47,12 @@
   white space before boxes or color.
 - **Alignment:** every edge on the grid; zero right-edge clipping or overflow.
 - **Spacing rhythm:** scale steps only; tight within groups, wide between them.
-- **Contrast:** each color judged against its neighbors; body text at least
-  4.5:1, large text 3:1.
+- **Contrast:** judge pairs in context; body, muted & placeholder text 4.5:1,
+  large text & control borders 3:1, ≥2 state cues.
 - **Content:** specific copy from the brief: names, dates, prices, numbers,
   quotes; lorem and generic claims are placeholders, not copy.
 - **Fixation:** every familiar choice is there because the framing calls for
   it, not by habit.
 - **Distinctness:** away from the generic default, carrying the signature move.
 
-More in `read_guide` topics `design` (scale, mobile, dashboards), `slides`.
+More in `read_guide` topics `design` (scale, a11y, mobile, dashboards), `slides`.

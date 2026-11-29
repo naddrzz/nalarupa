@@ -188,6 +188,7 @@ type AgentState struct {
 	EvaluatedScreenHashes map[string]uint64
 	LastScreenDecisions   map[string]*typesafe.Decision
 	ScreenEvalRevisions   map[string]int
+	BestScreenSnapshots   map[string]*BestScreenSnapshot
 	ContextUsed           int
 	ContextLimit          int
 }
@@ -288,6 +289,7 @@ func (a *AgentState) EndTurnIsolation() {
 	a.FixedTopBounds = nil
 	a.PreTurnScreenHashes = nil
 	a.ScreenEvalRevisions = nil
+	a.BestScreenSnapshots = nil
 }
 
 // Clear starts over with no conversation (the old one stays saved).

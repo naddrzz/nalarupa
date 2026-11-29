@@ -14,6 +14,7 @@ import (
 // executes completely off-lock and stays bound to the exact execute call that produced it.
 type AuditSnapshot struct {
 	Root               *jsonv.Object
+	Libs               []resolve.Lib
 	FlatsByTopID       map[string][]render.Flat
 	StyleVariationMode bool
 }
@@ -50,8 +51,16 @@ func (e *Engine) CaptureAuditSnapshot() *AuditSnapshot {
 	if e.Doc == nil || e.Doc.Root == nil {
 		return nil
 	}
+	var libs []resolve.Lib
+	if len(e.Libs) > 0 {
+		libs = make([]resolve.Lib, len(e.Libs))
+		for i, l := range e.Libs {
+			libs[i] = resolve.Lib{Alias: l.Alias, Root: jsonv.Clone(l.Root)}
+		}
+	}
 	snap := &AuditSnapshot{
 		Root:               cloneRoot(e.Doc.Root),
+		Libs:               libs,
 		FlatsByTopID:       map[string][]render.Flat{},
 		StyleVariationMode: e.Agent.Mode == "side" || (e.Agent.Cook > 1 && e.Agent.Iterate == "style"),
 	}

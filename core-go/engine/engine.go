@@ -294,6 +294,7 @@ func (e *Engine) setDoc(d *doc.Doc) {
 	e.Agent.LastScreenDecisions = nil
 	e.Agent.PreTurnScreenHashes = nil
 	e.Agent.ScreenEvalRevisions = nil
+	e.Agent.BestScreenSnapshots = nil
 }
 
 // Ctx is the canvas context of the open document.

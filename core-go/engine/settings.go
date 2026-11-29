@@ -40,6 +40,7 @@ func (e *Engine) SetSetting(key string, value jsonv.Value) error {
 		e.Agent.EvaluatedScreenHashes = nil
 		e.Agent.LastScreenDecisions = nil
 		e.Agent.ScreenEvalRevisions = nil
+		e.Agent.BestScreenSnapshots = nil
 	}
 	return nil
 }

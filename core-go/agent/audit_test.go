@@ -94,3 +94,81 @@ func TestDesignHarnessAuditCatchesClippedGridAndSurfaceDrift(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignHarnessAuditA11yGroupingAndSupersededValidateLines(t *testing.T) {
+	e := engine.New(t.TempDir())
+	e.LoadTemplate("empty")
+	Attach(e)
+
+	res := callTool(e, "execute", engine.Object("input", `
+		SetVariables({
+			surface: { type: "color", value: "#FFFFFF" },
+			muted:   { type: "color", value: "#B0B5BD" }
+		});
+		scr = Insert(document, {
+			type: "frame", name: "Login Screen", x: 0, y: 0, width: 393, height: 852,
+			layout: "vertical", padding: 20, gap: 12, fill: "$surface"
+		});
+		Insert(scr, { type: "text", name: "Cap 1", content: "Helper 1", fontSize: 13, fill: "$muted" });
+		Insert(scr, { type: "text", name: "Cap 2", content: "Helper 2", fontSize: 13, fill: "$muted" });
+		Insert(scr, { type: "text", name: "Cap 3", content: "Helper 3", fontSize: 13, fill: "$muted" });
+		Insert(scr, { type: "text", name: "Body Copy", content: "This short reading paragraph is too small for comfortable reading.", fontSize: 11, fill: "#111827" });
+		email = Insert(scr, {
+			type: "frame", name: "Email Input", width: 353, height: 44,
+			stroke: "#D1D5DB", strokeWidth: 1, padding: [0, 12], alignItems: "center"
+		});
+		Insert(email, { type: "text", name: "Email Value", content: "you@example.com", fontSize: 16, fill: "#111827" });
+		btn = Insert(scr, {
+			type: "frame", name: "Cancel Button", width: 120, height: 44,
+			justifyContent: "center", alignItems: "center"
+		});
+		Insert(btn, { type: "text", name: "Btn Text", content: "Cancel", fontSize: 15, fill: "#111827" });
+		cta = Insert(scr, {
+			type: "frame", name: "Hero CTA", width: 36, height: 32, fill: "#111827",
+			justifyContent: "center", alignItems: "center"
+		});
+		Insert(cta, { type: "text", name: "CTA Text", content: "Go", fontSize: 14, fill: "#FFFFFF" });
+		hero = Insert(scr, {
+			type: "frame", name: "Gradient Box", width: 353, height: 120, padding: 16,
+			fill: { type: "gradient", gradientType: "linear", rotation: 270, colors: [{ color: "#0F172A", position: 0 }, { color: "#F8FAFC", position: 1 }] }
+		});
+		Insert(hero, { type: "text", name: "Grad Text", content: "Promo Banner", fontSize: 20, fill: "#FFFFFF" });
+	`), true, "main")
+	if jsonv.IsTrue(jsonv.Get(res, "isError")) {
+		t.Fatalf("execute failed: %s", string(jsonv.Marshal(res)))
+	}
+	items := jsonv.Items(jsonv.Get(res, "content"))
+	if len(items) == 0 {
+		t.Fatal("missing execute output")
+	}
+	out := jsonv.StrOr(jsonv.Get(items[0], "text"))
+
+	_, issuesSec, hasIssues := strings.Cut(out, "## Issues detected")
+	if !hasIssues {
+		t.Fatalf("expected ## Issues detected section, got:\n%s", out)
+	}
+	// 1. Grouped $muted warning appears once with node count and NO duplicate validate.go contrast lines.
+	if !strings.Contains(issuesSec, "variable $muted across 3 nodes") {
+		t.Fatalf("expected grouped $muted finding across 3 nodes, got:\n%s", issuesSec)
+	}
+	if strings.Contains(issuesSec, "change the text or background colour") {
+		t.Fatalf("expected bare validate.go contrast lines to be stripped when superseded by a11y, got:\n%s", issuesSec)
+	}
+	if strings.Contains(issuesSec, "set reading text at 12px or more") {
+		t.Fatalf("expected bare validate.go <12px body text line to be stripped when superseded by a11y, got:\n%s", issuesSec)
+	}
+	// 2. Scoped 1.4.11: Email Input #D1D5DB border <3:1 is flagged; borderless Cancel Button is NOT flagged.
+	if !strings.Contains(issuesSec, `"Email Input"`) || !strings.Contains(issuesSec, "3:1") {
+		t.Fatalf("expected Email Input #D1D5DB border <3:1 warning, got:\n%s", issuesSec)
+	}
+	if strings.Contains(issuesSec, `"Cancel Button"`) {
+		t.Fatalf("borderless text button Cancel Button must not require a border, got:\n%s", issuesSec)
+	}
+	// 3. Mobile 36x32 Hero CTA target size & gradient scrim hint.
+	if !strings.Contains(issuesSec, `"Hero CTA"`) || !strings.Contains(issuesSec, "44×44px") {
+		t.Fatalf("expected Hero CTA 44x44px mobile target warning, got:\n%s", issuesSec)
+	}
+	if !strings.Contains(issuesSec, `"Grad Text"`) {
+		t.Fatalf("expected gradient scrim warning on v2.19 gradientType/colors, got:\n%s", issuesSec)
+	}
+}

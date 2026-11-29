@@ -654,3 +654,366 @@ func TestTypeSafeSharedComponentEditThresholdInvalidationEndpointBindingAndDocSw
 		t.Fatalf("expected typesafe_models to reject empty key fallback when base_url differs from saved base URL")
 	}
 }
+
+func countTypeSafeToolEvents(e *engine.Engine) (starts int, dones int, rollbackNotes int) {
+	for _, ev := range agentEvents(e) {
+		if jsonv.StrIs(jsonv.Get(ev, "name"), "typesafe_decision") {
+			if jsonv.StrIs(jsonv.Get(ev, "kind"), "tool_start") {
+				starts++
+			}
+			if jsonv.StrIs(jsonv.Get(ev, "kind"), "tool_done") {
+				dones++
+			}
+		}
+		if jsonv.StrIs(jsonv.Get(ev, "kind"), "note") && strings.Contains(jsonv.StrOr(jsonv.Get(ev, "text")), "Rolled back") {
+			rollbackNotes++
+		}
+	}
+	return starts, dones, rollbackNotes
+}
+
+func TestTypeSafeMonotonicRollbackReusableComponentAndScoreDrop(t *testing.T) {
+	tsSrv, getTSCalls := newFakeTypeSafeServer(t, func(callIdx int) string {
+		if callIdx == 0 {
+			// Initial build scores ~65 (< 80 minScore -> triggers auto-revise)
+			return tsJSONResponse(2.0, 2.0, 2.0, 1.9, 2.0, 0.10, 0.10, 0.10)
+		}
+		// Revised screen drops score to ~45 AND worsens deterministic a11y on reusable component
+		return tsJSONResponse(1.4, 1.2, 1.5, 1.5, 1.5, 0.25, 0.25, 0.25)
+	})
+
+	_, claudeURL := newFakeAPI(t, func(n int, w http.ResponseWriter, r *http.Request) string {
+		switch n {
+		case 0:
+			return toolReply("Creating reusable CTA component and Checkout Screen.", "rb_1",
+				`btnComp = Insert(document, {type:"frame", name:"PrimaryCTA", reusable:true, x:0, y:-200, width:200, height:48, fill:"#111827", justifyContent:"center", alignItems:"center"});`+
+					`btnLbl = Insert(btnComp, {type:"text", name:"Label", content:"Pay Now", fontSize:15, fill:"#FFFFFF"});`+
+					`scr = Insert(document, {type:"frame", name:"Checkout Screen", x:0, y:0, width:1280, height:800, fill:"#FFFFFF", layout:"vertical", padding:48, gap:24});`+
+					`Insert(scr, {type:"text", name:"Heading", content:"Checkout", fontSize:32, fill:"#111827"});`+
+					`Insert(scr, {type:"ref", ref:btnComp, name:"PayCTA"});`)
+		case 1:
+			return textReply("Initial Checkout screen built.", "end_turn")
+		case 2:
+			// Harmful auto-revision: breaks contrast inside reusable component btnComp AND degrades screen
+			return toolReply("Dimming button label.", "rb_2",
+				`Update(btnLbl, {fill:"#4B5563"});`+
+					`Update(scr, {padding:8});`)
+		default:
+			return textReply("Revised Checkout screen.", "end_turn")
+		}
+	})
+
+	e := apiEngine(t, claudeURL)
+	e.Locked(func() {
+		e.Settings.Set("typesafe_enabled", true)
+		e.Settings.Set("typesafe_auto_revise", true)
+		e.Settings.Set("typesafe_max_revisions", jsonv.Int(2))
+		e.Settings.Set("typesafe_min_score", jsonv.Int(80))
+		e.Settings.Set("typesafe_api_key", "ts-byok-test")
+		e.Settings.Set("typesafe_base_url", tsSrv.URL)
+	})
+
+	if err := Send(e, "Design Checkout Screen", 1, "split", 1, "layout"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, e)
+
+	if len(getTSCalls()) != 2 {
+		t.Fatalf("expected 2 TypeSafe evaluations (initial + harmful revision), got %d", len(getTSCalls()))
+	}
+
+	starts, dones, rbNotes := countTypeSafeToolEvents(e)
+	if starts != dones || starts != 2 {
+		t.Fatalf("expected balanced tool_start/tool_done (2/2), got starts=%d dones=%d", starts, dones)
+	}
+	if rbNotes != 1 {
+		t.Fatalf("expected 1 rollback note event, got %d", rbNotes)
+	}
+
+	e.Locked(func() {
+		// Verify reusable component label fill was rolled back to "#FFFFFF" and screen padding back to 48!
+		var labelFill string
+		var scrPadding float64
+		for _, ch := range e.Doc.Children() {
+			if jsonv.IsTrue(jsonv.Get(ch, "reusable")) {
+				for _, k := range jsonv.Items(jsonv.Get(ch, "children")) {
+					if jsonv.StrIs(jsonv.Get(k, "name"), "Label") {
+						labelFill = jsonv.StrOr(jsonv.Get(k, "fill"))
+					}
+				}
+			}
+			if jsonv.StrIs(jsonv.Get(ch, "name"), "Checkout Screen") {
+				scrPadding, _ = jsonv.F64(jsonv.Get(ch, "padding"))
+			}
+		}
+		if labelFill != "#FFFFFF" {
+			t.Fatalf("expected reusable component label fill rolled back to #FFFFFF, got %q", labelFill)
+		}
+		if scrPadding != 48 {
+			t.Fatalf("expected Checkout Screen padding rolled back to 48, got %v", scrPadding)
+		}
+		// Verify undo/redo works cleanly after rollback commit
+		if !e.Undo() {
+			t.Fatalf("expected e.Undo() to succeed after rollback commit")
+		}
+		if !e.Redo() {
+			t.Fatalf("expected e.Redo() to restore rolled-back state")
+		}
+	})
+}
+
+func TestTypeSafeMultiScreenSharedVarRollbackAndConflictPreservation(t *testing.T) {
+	t.Run("s1_rollback_refreshes_s2_plan_without_stranding_tool_start", func(t *testing.T) {
+		tsSrv, _ := newFakeTypeSafeServer(t, func(callIdx int) string {
+			// Initial evals (calls 0,1): ~68 (<80 trigger revise).
+			// Post-revision eval of S1 (call 2): score drops to ~42 -> triggers rollback of shared $muted!
+			if callIdx <= 1 {
+				return tsJSONResponse(2.1, 2.0, 2.1, 2.0, 2.1, 0.08, 0.08, 0.08)
+			}
+			return tsJSONResponse(1.3, 1.1, 1.5, 1.5, 1.5, 0.25, 0.25, 0.25)
+		})
+
+		_, claudeURL := newFakeAPI(t, func(n int, w http.ResponseWriter, r *http.Request) string {
+			switch n {
+			case 0:
+				return toolReply("Creating two screens sharing $muted.", "ms_1",
+					`SetVariables({muted:{type:"color", value:"#6B7280"}});`+
+						`s1 = Insert(document, {type:"frame", name:"Home Screen", x:0, y:0, width:1280, height:800, fill:"#FFFFFF", layout:"vertical", padding:32});`+
+						`Insert(s1, {type:"text", name:"Sub1", content:"Home caption", fontSize:14, fill:"$muted"});`+
+						`s2 = Insert(document, {type:"frame", name:"Settings Screen", x:1440, y:0, width:1280, height:800, fill:"#FFFFFF", layout:"vertical", padding:32});`+
+						`Insert(s2, {type:"text", name:"Sub2", content:"Settings caption", fontSize:14, fill:"$muted"});`)
+			case 1:
+				return textReply("Both screens created.", "end_turn")
+			case 2:
+				// Auto-revision weakens shared $muted to #D1D5DB (hurts a11y contrast on BOTH screens)
+				return toolReply("Lightening $muted.", "ms_2",
+					`SetVariables({muted:{type:"color", value:"#D1D5DB"}});`)
+			default:
+				return textReply("Revision complete.", "end_turn")
+			}
+		})
+
+		e := apiEngine(t, claudeURL)
+		e.Locked(func() {
+			e.Settings.Set("typesafe_enabled", true)
+			e.Settings.Set("typesafe_auto_revise", true)
+			e.Settings.Set("typesafe_max_revisions", jsonv.Int(2))
+			e.Settings.Set("typesafe_min_score", jsonv.Int(80))
+			e.Settings.Set("typesafe_api_key", "ts-byok-test")
+			e.Settings.Set("typesafe_base_url", tsSrv.URL)
+		})
+
+		if err := Send(e, "Build two screens", 1, "split", 1, "layout"); err != nil {
+			t.Fatal(err)
+		}
+		waitIdle(t, e)
+
+		starts, dones, rbNotes := countTypeSafeToolEvents(e)
+		if starts != dones {
+			t.Fatalf("stranded tool_start detected: starts=%d dones=%d", starts, dones)
+		}
+		if rbNotes != 1 {
+			t.Fatalf("expected 1 rollback note for S1 rolling back shared $muted, got %d", rbNotes)
+		}
+
+		e.Locked(func() {
+			vars := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+			mutedVal := jsonv.StrOr(jsonv.Get(jsonv.Get(vars, "muted"), "value"))
+			if mutedVal != "#6B7280" {
+				t.Fatalf("expected shared $muted rolled back to #6B7280, got %q", mutedVal)
+			}
+		})
+	})
+
+	t.Run("s2_advances_first_conflict_aborts_s1_rollback_without_forging_hash", func(t *testing.T) {
+		e := engine.New(t.TempDir())
+		e.Offline()
+		Attach(e)
+
+		e.Locked(func() {
+			e.BeginTurnSnapshot()
+			e.Doc.Root.Set("variables", jsonv.MustParse(`{"muted":{"type":"color","value":"#6B7280"}}`))
+			e.Doc.Root.Set("children", jsonv.MustParse(`[
+				{"id":"s1","type":"frame","name":"Screen One","x":0,"y":0,"width":1280,"height":800,"fill":"#FFFFFF","layout":"vertical","children":[
+					{"id":"t1","type":"text","name":"Cap1","content":"Screen 1 note","fontSize":14,"fill":"$muted"}
+				]},
+				{"id":"s2","type":"frame","name":"Screen Two","x":1440,"y":0,"width":1280,"height":800,"fill":"#111827","layout":"vertical","children":[
+					{"id":"t2","type":"text","name":"Cap2","content":"Screen 2 note","fontSize":14,"fill":"$muted"}
+				]}
+			]`))
+			e.Touch()
+			e.Agent.TurnNewTopIDs = []string{"s1", "s2"}
+			e.Settings.Set("typesafe_enabled", true)
+			e.Settings.Set("typesafe_api_key", "ts-byok-test")
+			e.Settings.Set("typesafe_min_score", jsonv.Int(80))
+		})
+
+		// Round 0 plans for s1 and s2
+		var plans0 []engine.ScreenEvalPlan
+		e.Locked(func() {
+			plans0 = e.PlanTurnTypeSafeEvaluations("main")
+		})
+		if len(plans0) != 2 {
+			t.Fatalf("expected 2 initial plans, got %d", len(plans0))
+		}
+		bestHashS1 := plans0[0].Hash
+
+		// Record Round 0 baseline: s1 has 0 a11y violations (#6B7280 on #FFFFFF = 4.83:1 >= 4.5), s2 has 1 (#6B7280 on #111827 fails).
+		dec0S1 := &typesafe.Decision{Score: 70, PassScore: 80, Verdict: "revise"}
+		dec0S2 := &typesafe.Decision{Score: 65, PassScore: 80, Verdict: "revise"}
+		e.Locked(func() {
+			e.ApplyTypeSafeEvaluationResult(plans0[0], dec0S1, 0, nil, true, nil, nil, true)
+			e.ApplyTypeSafeEvaluationResult(plans0[1], dec0S2, 1, map[string]bool{"text_contrast": true}, true, map[string]bool{"t2": true}, map[string]bool{"$muted": true}, true)
+
+			// Revision Round 1 updates shared $muted to #CBD5E1 (fixes S2 on #111827, breaks S1 on #FFFFFF!)
+			vars := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+			vars.Set("muted", jsonv.MustParse(`{"type":"color","value":"#CBD5E1"}`))
+			e.Touch()
+		})
+
+		var plans1 []engine.ScreenEvalPlan
+		e.Locked(func() {
+			plans1 = e.PlanTurnTypeSafeEvaluations("main")
+		})
+		if len(plans1) != 2 {
+			t.Fatalf("expected 2 round-1 plans, got %d", len(plans1))
+		}
+
+		// Evaluate S2 FIRST and advance S2 cleanly (0 a11y violations, score 90 >= 65)!
+		// Then evaluate S1, which regresses on $muted (1 a11y violation on $muted, score 50 < 70).
+		dec1S2 := &typesafe.Decision{Score: 90, PassScore: 80, Verdict: "pass"}
+		dec1S1 := &typesafe.Decision{Score: 50, PassScore: 80, Verdict: "revise"}
+		var outS1 engine.ScreenEvalOutcome
+		e.Locked(func() {
+			outS2 := e.ApplyTypeSafeEvaluationResult(plans1[1], dec1S2, 0, nil, true, nil, nil, false)
+			if outS2.RolledBack {
+				t.Fatalf("expected S2 to advance cleanly")
+			}
+			outS1 = e.ApplyTypeSafeEvaluationResult(plans1[0], dec1S1, 1, map[string]bool{"text_contrast": true}, true, map[string]bool{"t1": true}, map[string]bool{"$muted": true}, true)
+		})
+
+		if outS1.RolledBack {
+			t.Fatalf("expected S1 rollback to abort (RolledBack=false) when conflictVar blocks regressing $muted")
+		}
+		e.Locked(func() {
+			vars := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+			if got := jsonv.StrOr(jsonv.Get(jsonv.Get(vars, "muted"), "value")); got != "#CBD5E1" {
+				t.Fatalf("expected S2's accepted $muted (#CBD5E1) to remain intact, got %q", got)
+			}
+			if e.Agent.EvaluatedScreenHashes["s1"] == bestHashS1 {
+				t.Fatalf("must NOT forge EvaluatedScreenHashes[s1] to bestHashS1 when rollback aborted")
+			}
+			if e.Agent.EvaluatedScreenHashes["s1"] != plans1[0].Hash {
+				t.Fatalf("expected EvaluatedScreenHashes[s1] recorded at actual hash %d, got %d", plans1[0].Hash, e.Agent.EvaluatedScreenHashes["s1"])
+			}
+		})
+	})
+}
+
+func TestTypeSafeDropShadowScreenRasterScrimOffset(t *testing.T) {
+	tsSrv, _ := newFakeTypeSafeServer(t, func(callIdx int) string {
+		return tsJSONResponse(2.0, 1.5, 2.0, 2.0, 2.0, 0.10, 0.10, 0.10)
+	})
+
+	api, claudeURL := newFakeAPI(t, func(n int, w http.ResponseWriter, r *http.Request) string {
+		switch n {
+		case 0:
+			return toolReply("Creating drop-shadowed hero screen with gradient.", "ds_1",
+				`scr = Insert(document, {type:"frame", name:"Shadow Hero Screen", x:100, y:80, width:800, height:600, fill:"#FFFFFF", layout:"none", effect:{type:"shadow", shadowType:"outer", offset:{x:-24, y:-24}, blur:12, color:"#00000040"}});`+
+					`grad = Insert(scr, {type:"frame", name:"Hero Grad", x:0, y:0, width:800, height:300, layout:"none", fill:{type:"gradient", gradientType:"linear", rotation:270, colors:[{color:"#0F172A", position:0}, {color:"#F8FAFC", position:1}]}});`+
+					`Insert(grad, {type:"text", name:"DarkSide", x:40, y:40, content:"Dark Side", fontSize:28, fill:"#FFFFFF"});`+
+					`Insert(grad, {type:"text", name:"LightSide", x:540, y:40, content:"Light Side", fontSize:28, fill:"#FFFFFF"});`)
+		case 1:
+			return textReply("Shadowed hero screen built.", "end_turn")
+		case 2:
+			return toolReply("Fixing light side scrim.", "ds_2",
+				`Update(scr, {effect:null});`)
+		default:
+			return textReply("Fixed.", "end_turn")
+		}
+	})
+
+	e := apiEngine(t, claudeURL)
+	e.Locked(func() {
+		e.Settings.Set("typesafe_enabled", true)
+		e.Settings.Set("typesafe_auto_revise", true)
+		e.Settings.Set("typesafe_max_revisions", jsonv.Int(1))
+		e.Settings.Set("typesafe_min_score", jsonv.Int(80))
+		e.Settings.Set("typesafe_api_key", "ts-byok-test")
+		e.Settings.Set("typesafe_base_url", tsSrv.URL)
+	})
+
+	if err := Send(e, "Build shadowed gradient screen", 1, "split", 1, "layout"); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, e)
+
+	starts, dones, _ := countTypeSafeToolEvents(e)
+	if starts != dones {
+		t.Fatalf("stranded tool_start: starts=%d dones=%d", starts, dones)
+	}
+
+	api.mu.Lock()
+	var revPrompt string
+	if len(api.reqs) > 2 {
+		revPrompt = string(jsonv.Marshal(api.reqs[2].body))
+	}
+	api.mu.Unlock()
+	const detHdr = "Deterministic accessibility fixes:"
+	_, detSection, hasDet := strings.Cut(revPrompt, detHdr)
+	if !hasDet {
+		t.Fatalf("expected %q section in revision prompt, got:\n%s", detHdr, revPrompt)
+	}
+	if !strings.Contains(detSection, "LightSide") {
+		t.Fatalf("expected ViewX/ViewY-aligned raster scrim check to catch LightSide over bright gradient end, got:\n%s", detSection)
+	}
+	if strings.Contains(detSection, "DarkSide") {
+		t.Fatalf("did not expect DarkSide over #0F172A to fail with ViewX/ViewY alignment, got:\n%s", detSection)
+	}
+}
+
+func TestTypeSafeStaleDocStillClosesToolDone(t *testing.T) {
+	tsSrv, _ := newFakeTypeSafeServer(t, func(callIdx int) string {
+		return tsJSONResponse(2.8, 2.8, 2.8, 2.8, 2.8, 0.02, 0.02, 0.02)
+	})
+	e := engine.New(t.TempDir())
+	e.Offline()
+	Attach(e)
+
+	var prof engine.Profile
+	var plan engine.ScreenEvalPlan
+	e.Locked(func() {
+		prof = e.Agent.NewProfile("")
+		e.BeginTurnSnapshot()
+		e.Doc.Root.Set("children", jsonv.MustParse(`[
+			{"id":"scr_s","type":"frame","name":"Swap Screen","x":0,"y":0,"width":1024,"height":768,"fill":"#FFFFFF","children":[
+				{"id":"t_s","type":"text","name":"Title","content":"Hello","fontSize":32,"fill":"#111111"}
+			]}
+		]`))
+		e.Touch()
+		e.Agent.TurnNewTopIDs = []string{"scr_s"}
+		e.Settings.Set("typesafe_enabled", true)
+		e.Settings.Set("typesafe_api_key", "ts-byok-test")
+		e.Settings.Set("typesafe_base_url", tsSrv.URL)
+		plans := e.PlanTurnTypeSafeEvaluations(prof.ID)
+		if len(plans) != 1 {
+			t.Fatalf("expected 1 plan, got %d", len(plans))
+		}
+		plan = plans[0]
+		// Mutate screen hash mid-flight to trigger HashMismatch (!outcome.SameDoc || outcome.HashMismatch)
+		e.Doc.Update("scr_s", jsonv.MustParse(`{"fill":"#F1F5F9"}`))
+	})
+
+	client := typesafe.NewClient("ts-byok-test", tsSrv.URL, "jev-latest")
+	_, outcome, _, err := evaluateSingleScreenPlan(t.Context(), e, &prof, client, 75, &plan, false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !outcome.HashMismatch {
+		t.Fatalf("expected HashMismatch=true, got %+v", outcome)
+	}
+	starts, dones, _ := countTypeSafeToolEvents(e)
+	if starts != 1 || dones != 1 {
+		t.Fatalf("expected tool_start to always be closed by tool_done on HashMismatch, got starts=%d dones=%d", starts, dones)
+	}
+}

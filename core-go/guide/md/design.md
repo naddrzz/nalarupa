@@ -46,8 +46,19 @@ subject itself beats any list.
 - Gradients, shadows and big radii each earn their place in the direction;
   use them on purpose, not as decoration. Avoid cards nested inside cards when a
   hairline rule or spacing tier already separates groups.
-- Dark themes: avoid pure black/white; use #0E0F12-ish backgrounds and
-  #F2F2F2-ish text.
+- Contrast & tokens: check active text, captions, and placeholders (`$muted`)
+  against their real composited surface at ≥4.5:1 (≥3:1 for ≥24px or ≥18.66px
+  bold `700`), and use dark ink (e.g. `#111827`) rather than white on bright
+  yellow, amber, or orange fills.
+- Scrims & glare-safe grounds: favor soft off-white light grounds (`#F8FAFC`)
+  over stark `#FFFFFF` or neon/multi-stop backgrounds behind text; place a subtle
+  translucent dark/light scrim over photos or gradients so worst-case copy still
+  clears 4.5:1.
+- Dark themes: use desaturated charcoal grounds (`#0E0F12`–`#121417`) and
+  off-white text (`#F2F2F2`) to avoid halation; create elevation with lighter
+  surface fills + 1px borders instead of heavy shadows, and keep secondary text
+  light enough (`ΔL_oklch ≥ 0.43`, or `≥ 0.33` for large text) so muted grays
+  never wash out.
 - Light/dark: define themed variables
   (`value: [{value, theme: {mode: "light"}}, {value, theme: {mode: "dark"}}]`)
   and set `theme: {mode: "dark"}` on a frame to preview.
@@ -69,6 +80,18 @@ subject itself beats any list.
   `alignItems: "center"` on the screen frame.
 - Make each section distinct: vary alignment, density and scale between
   sections instead of repeating the same grid of cards.
+
+## Forms, controls & states
+
+- Form anatomy: place visible external labels above inputs (never rely on
+  placeholders alone), keep input text ≥14px desktop / ≥16px mobile, height ≥32px
+  desktop / ≥44px mobile, and resting control borders ≥3:1 against adjacent
+  surfaces (reserve low-alpha tones for decorative dividers only).
+- Targets & spacing: keep every interactive control ≥24×24px (≥44×44px on touch
+  or mobile) with ≥8px gaps between adjacent targets and visible 2–3px focus
+  indicators at ≥3:1.
+- States without color alone: pair at least 2 visual cues (icon, label, shape,
+  underline, or border change) for errors, statuses, badges, and active links.
 
 ## Mobile
 
