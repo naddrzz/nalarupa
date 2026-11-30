@@ -167,16 +167,24 @@ func sameOrigin(a, b *url.URL) bool {
 
 // SafeGet performs a single SSRF-guarded HTTP GET request up to maxBytes.
 func SafeGet(ctx context.Context, client *http.Client, rawURL string, headers map[string]string, maxBytes int64, allowLoopback bool) (status int, hdr http.Header, body []byte, finalURL string, truncated bool, err error) {
+	return SafeDo(ctx, client, http.MethodGet, rawURL, headers, maxBytes, allowLoopback)
+}
+
+// SafeDo performs a single SSRF-guarded HTTP request (GET or HEAD) up to maxBytes.
+func SafeDo(ctx context.Context, client *http.Client, method, rawURL string, headers map[string]string, maxBytes int64, allowLoopback bool) (status int, hdr http.Header, body []byte, finalURL string, truncated bool, err error) {
 	if _, err := ValidateURL(rawURL, allowLoopback); err != nil {
 		return 0, nil, nil, "", false, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if method == "" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return 0, nil, nil, "", false, err
 	}
 	for k, v := range headers {
 		kl := strings.ToLower(strings.TrimSpace(k))
-		if kl == "host" || kl == "cookie" || kl == "authorization" {
+		if kl == "host" || kl == "cookie" || kl == "authorization" || kl == "accept-encoding" {
 			continue
 		}
 		if v != "" {
@@ -193,6 +201,9 @@ func SafeGet(ctx context.Context, client *http.Client, rawURL string, headers ma
 	}
 	defer resp.Body.Close()
 
+	if strings.EqualFold(method, http.MethodHead) {
+		return resp.StatusCode, resp.Header, nil, resp.Request.URL.String(), false, nil
+	}
 	data, trunc, readErr := ReadBounded(resp.Body, maxBytes)
 	if readErr != nil {
 		return resp.StatusCode, resp.Header, nil, resp.Request.URL.String(), trunc, readErr
@@ -234,10 +245,9 @@ func DetectInterstitial(status int, headers http.Header, title, bodyText, htmlSn
 	lowerTitle := strings.ToLower(strings.TrimSpace(title))
 	lowerBody := strings.ToLower(bodyText)
 
-	hasCFMarker := strings.Contains(lowerHTML, "cf-chl") ||
+	hasCFMarker := strings.Contains(lowerHTML, "cf-chl-") ||
 		strings.Contains(lowerHTML, "_cf_chl_opt") ||
-		strings.Contains(lowerHTML, "cdn-cgi/challenge-platform") ||
-		strings.Contains(lowerHTML, "challenge-platform")
+		strings.Contains(lowerHTML, "cdn-cgi/challenge-platform")
 	hasTurnstile := strings.Contains(lowerHTML, "challenges.cloudflare.com/turnstile") ||
 		strings.Contains(lowerHTML, "cf-turnstile")
 	hasCaptcha := strings.Contains(lowerHTML, "g-recaptcha") ||

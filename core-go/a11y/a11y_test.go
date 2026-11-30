@@ -1012,3 +1012,66 @@ func TestPass6UnclippedDisjointContainerAndOpSiblingIsolation(t *testing.T) {
 		}
 	})
 }
+
+func TestGradientAndScrimReviewRegressions(t *testing.T) {
+	t.Run("scrim_proven_sufficient_rejects_mid_gray_crossing", func(t *testing.T) {
+		root := jsonv.MustParse(`{
+			"version": "2.19",
+			"children": [{
+				"id": "scr", "type": "frame", "name": "Hero", "x": 0, "y": 0, "width": 800, "height": 500, "fill": "#000000", "layout": "none",
+				"children": [
+					{"id": "img", "type": "rectangle", "name": "Photo", "x": 0, "y": 0, "width": 800, "height": 500, "fill": {"type": "image", "url": "photo.png"}},
+					{"id": "scrim", "type": "rectangle", "name": "Tiny Scrim", "x": 0, "y": 0, "width": 800, "height": 500, "fill": "#00000003"},
+					{"id": "mid", "type": "text", "name": "Mid Gray Text", "x": 40, "y": 40, "width": 200, "height": 30, "content": "Caption", "fontSize": 16, "fill": "#757575"}
+				]
+			}]
+		}`).(*jsonv.Object)
+		rep := Audit(root, nil, buildFlats(t, root, nil))
+		saw := false
+		for _, f := range rep.Findings {
+			if f.NodeID == "mid" {
+				saw = true
+			}
+		}
+		if !saw {
+			t.Fatalf("expected mid-gray text over #00000003 scrim on photo to warn (crosses luminance polarity), got zero findings")
+		}
+	})
+
+	t.Run("gradient_text_suggestion_omitted_when_opposing_stops_fail", func(t *testing.T) {
+		root := jsonv.MustParse(`{
+			"version": "2.19",
+			"children": [{
+				"id": "scr", "type": "frame", "name": "Full BW Grad", "x": 0, "y": 0, "width": 800, "height": 400, "fill": "#FFFFFF", "layout": "none",
+				"children": [
+					{"id": "grad", "type": "rectangle", "name": "BW Gradient", "x": 0, "y": 0, "width": 800, "height": 400,
+					 "fill": {"type": "gradient", "gradientType": "linear", "colors": [{"color": "#000000", "position": 0}, {"color": "#FFFFFF", "position": 1}]}},
+					{"id": "lbl", "type": "text", "name": "Translucent Label", "x": 40, "y": 40, "width": 240, "height": 30, "content": "Unreadable", "fontSize": 16, "fill": "#FFFFFF", "opacity": 0.8}
+				]
+			}]
+		}`).(*jsonv.Object)
+		rep := Audit(root, nil, buildFlats(t, root, nil))
+		for _, f := range rep.Findings {
+			if f.NodeID == "lbl" && f.SuggestedHex != "" {
+				t.Fatalf("expected SuggestedHex to be empty when no single color passes both #000000 and #FFFFFF stops at opacity 0.8, got %q (%s)", f.SuggestedHex, f.Message)
+			}
+		}
+	})
+
+	t.Run("expand_iso_layers_keeps_full_stack_above_12_combos", func(t *testing.T) {
+		iso := []isoLayer{
+			{opacity: 0.9, under: bgLayer{samples: []bgSample{{rgba: [4]float64{0, 0, 0, 1}}, {rgba: [4]float64{0.1, 0.1, 0.1, 1}}, {rgba: [4]float64{0.2, 0.2, 0.2, 1}}}}},
+			{opacity: 0.9, under: bgLayer{samples: []bgSample{{rgba: [4]float64{0, 0, 0, 1}}, {rgba: [4]float64{0.1, 0.1, 0.1, 1}}, {rgba: [4]float64{0.2, 0.2, 0.2, 1}}, {rgba: [4]float64{0.3, 0.3, 0.3, 1}}}}},
+			{opacity: 0.99, under: bgLayer{samples: []bgSample{{rgba: [4]float64{1, 1, 1, 1}}}}},
+		}
+		combos := expandIsoLayers(iso)
+		if len(combos) == 0 {
+			t.Fatal("expected non-empty combos")
+		}
+		for i, c := range combos {
+			if len(c) != len(iso) {
+				t.Fatalf("combo %d truncated before final white layer: got len %d, want %d", i, len(c), len(iso))
+			}
+		}
+	})
+}

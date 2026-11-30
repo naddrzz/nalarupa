@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/naddrzz/nalarupa/core-go/engine"
+	"github.com/naddrzz/nalarupa/core-go/jsonv"
 )
 
 func (a *NalarupaApp) viewBrowserRefPopover(c *ui.Context, anchor ui.Element) {
@@ -170,10 +171,25 @@ func (a *NalarupaApp) dispatchBrowserAsync(cmd string, args map[string]any) {
 	go func() {
 		defer a.bgWG.Done()
 		if err := bridge.Call(cmd, args, nil); err != nil {
+			var open, annotating bool
+			var mode, urlStr string
+			if stRaw, stErr := bridge.CallRaw("browser_status", nil); stErr == nil {
+				open = jsonv.IsTrue(jsonv.Get(stRaw, "open"))
+				annotating = jsonv.IsTrue(jsonv.Get(stRaw, "annotating"))
+				mode = jsonv.StrOr(jsonv.Get(stRaw, "mode"))
+				urlStr = jsonv.StrOr(jsonv.Get(stRaw, "url"))
+			}
 			if eng := bridge.Engine(); eng != nil {
 				eng.Locked(func() {
 					eng.Emit(engine.Object("type", "toast", "text", err.Error(), "error", true))
-					eng.Emit(engine.Object("type", "browser_status", "open", false, "annotating", false, "error", err.Error()))
+					eng.Emit(engine.Object(
+						"type", "browser_status",
+						"open", open,
+						"annotating", annotating,
+						"mode", mode,
+						"url", urlStr,
+						"error", err.Error(),
+					))
 				})
 			}
 		}
@@ -261,10 +277,19 @@ func (a *NalarupaApp) onBrowserAnnotationEvent(ev map[string]any) {
 	if label == "" {
 		label = "region"
 	}
+	ctxLine := fmt.Sprintf("[Browser selection: %s]", label)
 	if note != "" {
+		ctxLine = fmt.Sprintf("[Browser selection: %s — %s]", label, note)
 		a.AgentUI.BrowserStatusText = fmt.Sprintf("Pinned %s: %s", label, note)
 	} else {
 		a.AgentUI.BrowserStatusText = fmt.Sprintf("Captured %s", label)
+	}
+	if !strings.Contains(a.AgentUI.Draft, ctxLine) {
+		if strings.TrimSpace(a.AgentUI.Draft) == "" {
+			a.AgentUI.Draft = ctxLine
+		} else {
+			a.AgentUI.Draft = strings.TrimRight(a.AgentUI.Draft, "\n") + "\n" + ctxLine
+		}
 	}
 	a.ShowToast("Captured browser selection: "+label, false)
 }

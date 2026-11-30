@@ -1017,3 +1017,88 @@ func TestTypeSafeStaleDocStillClosesToolDone(t *testing.T) {
 		t.Fatalf("expected tool_start to always be closed by tool_done on HashMismatch, got starts=%d dones=%d", starts, dones)
 	}
 }
+
+func TestTypeSafeRollbackPreservesPlacementAndPriorBestOnBlock(t *testing.T) {
+	e := engine.New(t.TempDir())
+	e.Offline()
+	Attach(e)
+
+	var plan1, plan2 engine.ScreenEvalPlan
+	e.Locked(func() {
+		prof := e.Agent.NewProfile("")
+		e.BeginTurnSnapshot()
+		e.Doc.Root.Set("variables", jsonv.MustParse(`{
+			"accent": {"type": "color", "value": "#1D4ED8"}
+		}`))
+		e.Doc.Root.Set("children", jsonv.MustParse(`[
+			{"id":"scr1","type":"frame","name":"Screen 1","x":0,"y":0,"width":1000,"height":700,"fill":"#FFFFFF","children":[
+				{"id":"t1","type":"text","name":"Title","content":"Hello","fontSize":32,"fill":"$accent"}
+			]},
+			{"id":"scr2","type":"frame","name":"Screen 2","x":1200,"y":0,"width":1000,"height":700,"fill":"#FFFFFF","children":[
+				{"id":"t2","type":"text","name":"Title 2","content":"World","fontSize":32,"fill":"$accent"}
+			]}
+		]`))
+		e.Touch()
+		e.Agent.TurnNewTopIDs = []string{"scr1", "scr2"}
+		e.Settings.Set("typesafe_enabled", true)
+		e.Settings.Set("typesafe_auto_revise", true)
+		e.Settings.Set("typesafe_max_revisions", jsonv.Int(2))
+		e.Settings.Set("typesafe_min_score", jsonv.Int(85))
+		e.Settings.Set("typesafe_api_key", "ts-test")
+		plans := e.PlanTurnTypeSafeEvaluations(prof.ID)
+		if len(plans) != 2 {
+			t.Fatalf("expected 2 plans, got %d", len(plans))
+		}
+		plan1 = plans[0]
+		plan2 = plans[1]
+
+		// Record clean initial decisions: scr1=75, scr2=88 (scr2 is passing and locks $accent).
+		e.ApplyTypeSafeEvaluationResult(plan1, &typesafe.Decision{Score: 75, Verdict: "revise"}, 0, nil, true, nil, nil, false)
+		e.ApplyTypeSafeEvaluationResult(plan2, &typesafe.Decision{Score: 88, Verdict: "pass"}, 0, nil, true, nil, nil, false)
+
+		// Now regress scr1's design (score 75 -> 55) while a user ALSO moved scr1 to (1440, 220).
+		e.Doc.Update("scr1", jsonv.MustParse(`{"x": 1440, "y": 220, "fill": "#0F172A"}`))
+		e.Touch()
+		movedPlans := e.PlanTurnTypeSafeEvaluations(prof.ID)
+		var revPlan engine.ScreenEvalPlan
+		for _, p := range movedPlans {
+			if p.ID == "scr1" {
+				revPlan = p
+			}
+		}
+		out := e.ApplyTypeSafeEvaluationResult(revPlan, &typesafe.Decision{Score: 55, Verdict: "revise"}, 0, nil, true, nil, nil, true)
+		if !out.RolledBack {
+			t.Fatalf("expected rollback on score regression 75->55")
+		}
+		s := jsonv.Obj(e.Doc.Find("scr1"))
+		if x, _ := jsonv.F64(jsonv.Get(s, "x")); x != 1440 {
+			t.Fatalf("expected rollback to preserve live x=1440, got %v", x)
+		}
+		if !jsonv.StrIs(jsonv.Get(s, "fill"), "#FFFFFF") {
+			t.Fatalf("expected rollback to restore design fill #FFFFFF, got %v", jsonv.Get(s, "fill"))
+		}
+
+		// Next: blocked shared-variable regression ($accent weakened; scr2 accepts it first so scr1's rollback is blocked).
+		varsObj := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+		varsObj.Set("accent", jsonv.MustParse(`{"type":"color","value":"#93C5FD"}`))
+		e.Touch()
+		var blkPlan, scr2UpdatedPlan engine.ScreenEvalPlan
+		for _, p := range e.PlanTurnTypeSafeEvaluations(prof.ID) {
+			switch p.ID {
+			case "scr1":
+				blkPlan = p
+			case "scr2":
+				scr2UpdatedPlan = p
+			}
+		}
+		e.ApplyTypeSafeEvaluationResult(scr2UpdatedPlan, &typesafe.Decision{Score: 92, Verdict: "pass"}, 0, nil, true, nil, nil, false)
+		a11yVars := map[string]bool{"$accent": true}
+		outBlk := e.ApplyTypeSafeEvaluationResult(blkPlan, &typesafe.Decision{Score: 50, Verdict: "revise"}, 1, map[string]bool{"text_contrast": true}, true, map[string]bool{"t1": true}, a11yVars, true)
+		if outBlk.RolledBack {
+			t.Fatalf("expected shared $accent rollback to be blocked because scr2 depends on it")
+		}
+		if e.Agent.BestScreenSnapshots["scr1"].TypeSafeScore != 75 {
+			t.Fatalf("expected blocked regression to keep BestScreenSnapshots[scr1]=75, got %d", e.Agent.BestScreenSnapshots["scr1"].TypeSafeScore)
+		}
+	})
+}

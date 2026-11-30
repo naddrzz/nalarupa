@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
@@ -65,7 +66,39 @@ var snapshotComputedStyles = []string{
 	"opacity",
 }
 
-var cssVarDeclRe = regexp.MustCompile(`(--[a-zA-Z0-9_-]+)\s*:\s*([^;}{]+);`)
+var cssVarDeclRe = regexp.MustCompile(`(--[a-zA-Z0-9_-]+)\s*:\s*([^;}{]+?)(?:;|\s*(?:}|$))`)
+
+type transferBudget struct {
+	mu        sync.Mutex
+	remaining int64
+}
+
+func newTransferBudget(total int64) *transferBudget {
+	return &transferBudget{remaining: total}
+}
+
+func (b *transferBudget) Reserve(limit int64) (int64, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.remaining <= 0 {
+		return 0, false
+	}
+	n := limit
+	if n <= 0 || n > b.remaining {
+		n = b.remaining
+	}
+	b.remaining -= n
+	return n, true
+}
+
+func (b *transferBudget) ReleaseUnused(unused int64) {
+	if unused <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.remaining += unused
+	b.mu.Unlock()
+}
 
 // FindBrowserExecutable locates installed Chrome or Edge on the host (excluding default profile usage).
 func FindBrowserExecutable() string {
@@ -178,17 +211,28 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 	tabCtx, tabCancel := chromedp.NewContext(allocCtx)
 	defer tabCancel()
 
-	httpClient := NewSafeHTTPClient(SafeHTTPOpts{AllowLoopback: opts.AllowLoopback, Timeout: 12 * time.Second})
+	baseClient := NewSafeHTTPClient(SafeHTTPOpts{AllowLoopback: opts.AllowLoopback, Timeout: 12 * time.Second})
+	// Expose each redirect hop back to Chromium so relative URLs and frame URLs resolve against the committed destination.
+	httpClient := &http.Client{
+		Transport: baseClient.Transport,
+		Timeout:   baseClient.Timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 
 	var (
 		mu             sync.Mutex
+		topFrameID     cdp.FrameID
 		docStatus      int
 		docHeaders     http.Header
 		docFinalURL    string
 		primaryErr     error
+		truncNotes     []string
 		sheetIDs       []cdp.StyleSheetID
 		loadDone       = make(chan struct{}, 1)
-		totalFetched   atomic.Int64
+		budget         = newTransferBudget(MaxTotalFetchBytes)
+		redirCount     atomic.Int32
 		sem            = make(chan struct{}, 6)
 	)
 
@@ -208,14 +252,24 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 				mu.Unlock()
 			}
 		case *fetch.EventRequestPaused:
-			go handlePausedFetch(tabCtx, httpClient, opts.AllowLoopback, sem, &totalFetched, e, func(st int, hdr http.Header, finalURL string, fetchErr error) {
+			go handlePausedFetch(tabCtx, httpClient, opts.AllowLoopback, sem, budget, &redirCount, e, func(st int, hdr http.Header, finalURL string, fetchErr error, note string) {
 				mu.Lock()
 				defer mu.Unlock()
-				if e.ResourceType == network.ResourceTypeDocument && docStatus == 0 {
-					docStatus = st
-					docHeaders = hdr
-					docFinalURL = finalURL
-					if fetchErr != nil && primaryErr == nil {
+				if note != "" && len(truncNotes) < 8 {
+					truncNotes = append(truncNotes, note)
+				}
+				if e.ResourceType == network.ResourceTypeDocument {
+					if topFrameID != "" && e.FrameID != "" && e.FrameID != topFrameID {
+						return
+					}
+					if st > 0 {
+						docStatus = st
+						docHeaders = hdr
+					}
+					if finalURL != "" {
+						docFinalURL = finalURL
+					}
+					if fetchErr != nil {
 						primaryErr = fetchErr
 					}
 				}
@@ -226,7 +280,9 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 	}
 	// Listen started the browser process; bind Chromium to the Windows Job Object immediately.
 	if cctx := chromedp.FromContext(tabCtx); cctx != nil && cctx.Browser != nil && cctx.Browser.Process() != nil {
-		_ = job.AssignPID(cctx.Browser.Process().Pid)
+		if err := job.AssignPID(cctx.Browser.Process().Pid); err != nil {
+			return nil, fmt.Errorf("assign browser process to job: %w", err)
+		}
 	}
 
 	// Enable domains and configure air-gapped CDP before navigating.
@@ -235,15 +291,17 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 	}
 	_, _ = chromedp.Call(tabCtx, dom.Enable, dom.EnableParams{})
 	_, _ = chromedp.Call(tabCtx, css.Enable, cdp.Empty{})
-	_, _ = chromedp.Call(tabCtx, network.EmulateNetworkConditionsByRule, network.EmulateNetworkConditionsByRuleParams{
+	if _, err := chromedp.Call(tabCtx, network.EmulateNetworkConditionsByRule, network.EmulateNetworkConditionsByRuleParams{
 		MatchedNetworkConditions: []*network.Conditions{{
-			URLPattern:         "*",
+			URLPattern:         "",
 			Offline:            true,
 			Latency:            0,
 			DownloadThroughput: -1,
 			UploadThroughput:   -1,
 		}},
-	})
+	}); err != nil {
+		return nil, fmt.Errorf("enable air-gap offline rule: %w", err)
+	}
 	if _, err := chromedp.Call(tabCtx, fetch.Enable, fetch.EnableParams{
 		Patterns: []*fetch.RequestPattern{{URLPattern: "*", RequestStage: fetch.RequestStageRequest}},
 	}); err != nil {
@@ -261,8 +319,23 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 		})
 	}
 
-	if _, err := chromedp.Call(tabCtx, page.Navigate, page.NavigateParams{URL: opts.URL}); err != nil {
+	navRes, err := chromedp.Call(tabCtx, page.Navigate, page.NavigateParams{URL: opts.URL})
+	if err != nil {
 		return nil, err
+	}
+	if navRes.FrameID != "" {
+		mu.Lock()
+		topFrameID = navRes.FrameID
+		mu.Unlock()
+	}
+	if navRes.ErrorText != "" {
+		mu.Lock()
+		pErr := primaryErr
+		mu.Unlock()
+		if pErr != nil {
+			return nil, pErr
+		}
+		return nil, fmt.Errorf("navigation failed: %s", navRes.ErrorText)
 	}
 
 	// Wait for load event or brief fallback settle.
@@ -282,6 +355,7 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 	hdrs := docHeaders
 	finalURL := docFinalURL
 	recordedSheets := append([]cdp.StyleSheetID(nil), sheetIDs...)
+	notes := append([]string(nil), truncNotes...)
 	mu.Unlock()
 
 	if pErr != nil && status == 0 {
@@ -365,7 +439,7 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 		IncludeTextColorOpacities:      &tTrue,
 	})
 	if err == nil && len(snap.Documents) > 0 {
-		layoutRoot, sections, samples, fonts, spacing, radii, shadows := buildIRFromSnapshot(tabCtx, &snap, cssVars, opts.ViewportWidth, opts.ViewportHeight)
+		layoutRoot, sections, samples, fonts, spacing, radii, shadows := buildIRFromSnapshot(tabCtx, &snap, cssVars, opts.ViewportWidth, opts.ViewportHeight, opts.DarkMode)
 		bundle.LayoutRoot = layoutRoot
 		bundle.Sections = sections
 		colors, pairs := DistillColors(samples, cssVars)
@@ -379,6 +453,8 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 			Typography: extractTypographyTokens(samples),
 		}
 		bundle.LayoutYAML = StripHiddenAndBuildLayoutYAML(layoutRoot, "", 16000)
+	} else {
+		notes = append(notes, "DOM snapshot layer unavailable")
 	}
 
 	// Capture clean sectioned viewport PNG screenshots (never draw SoM overlays).
@@ -387,6 +463,15 @@ func fetchWithTransport(ctx context.Context, opts FetchOptions, execPath string,
 		totalH = float64(opts.ViewportHeight)
 	}
 	bundle.Screenshots = captureSectionScreenshots(tabCtx, opts.ViewportWidth, opts.ViewportHeight, totalH, bundle.Sections)
+	if len(bundle.Screenshots) == 0 {
+		notes = append(notes, "screenshot layer unavailable")
+	}
+	if bundle.LayoutRoot == nil && len(bundle.Screenshots) == 0 {
+		return nil, errors.New("webpage capture produced neither layout snapshot nor screenshots")
+	}
+	if len(notes) > 0 {
+		bundle.TruncatedNote = strings.Join(notes, "; ")
+	}
 	bundle.Overview = BuildOverview(bundle)
 	return bundle, nil
 }
@@ -396,9 +481,10 @@ func handlePausedFetch(
 	client *http.Client,
 	allowLoopback bool,
 	sem chan struct{},
-	totalBytes *atomic.Int64,
+	budget *transferBudget,
+	redirCount *atomic.Int32,
 	ev *fetch.EventRequestPaused,
-	recordPrimary func(int, http.Header, string, error),
+	recordPrimary func(int, http.Header, string, error, string),
 ) {
 	fail := func() {
 		_, _ = chromedp.Call(tabCtx, fetch.FailRequest, fetch.FailRequestParams{
@@ -415,11 +501,12 @@ func handlePausedFetch(
 		return
 	}
 	if _, err := ValidateURL(ev.Request.URL, allowLoopback); err != nil {
-		recordPrimary(0, nil, ev.Request.URL, err)
+		recordPrimary(0, nil, ev.Request.URL, err, "")
 		fail()
 		return
 	}
-	if !strings.EqualFold(ev.Request.Method, http.MethodGet) && !strings.EqualFold(ev.Request.Method, http.MethodHead) {
+	method := strings.ToUpper(strings.TrimSpace(ev.Request.Method))
+	if method != http.MethodGet && method != http.MethodHead {
 		fail()
 		return
 	}
@@ -432,8 +519,22 @@ func handlePausedFetch(
 		return
 	}
 
+	reserved, ok := budget.Reserve(MaxSubresourceBytes)
+	if !ok {
+		recordPrimary(0, nil, ev.Request.URL, errors.New("total page transfer budget exceeded"), "total page transfer budget exhausted")
+		fail()
+		return
+	}
+	var usedBytes int64
+	defer func() {
+		budget.ReleaseUnused(reserved - usedBytes)
+	}()
+
 	reqHeaders := map[string]string{}
 	for k, v := range ev.Request.Headers {
+		if strings.EqualFold(k, "accept-encoding") {
+			continue
+		}
 		if s, ok := v.(string); ok {
 			reqHeaders[k] = s
 		}
@@ -441,18 +542,45 @@ func handlePausedFetch(
 	reqCtx, cancel := context.WithTimeout(tabCtx, 12*time.Second)
 	defer cancel()
 
-	status, hdr, body, finalURL, _, err := SafeGet(reqCtx, client, ev.Request.URL, reqHeaders, MaxSubresourceBytes, allowLoopback)
+	status, hdr, body, finalURL, truncated, err := SafeDo(reqCtx, client, method, ev.Request.URL, reqHeaders, reserved, allowLoopback)
+	usedBytes = int64(len(body))
 	if err != nil {
-		recordPrimary(0, nil, ev.Request.URL, err)
+		recordPrimary(0, nil, ev.Request.URL, err, "")
 		fail()
 		return
 	}
-	if totalBytes.Add(int64(len(body))) > MaxTotalFetchBytes {
-		recordPrimary(status, hdr, finalURL, errors.New("total page transfer budget exceeded"))
+	if truncated {
+		msg := fmt.Sprintf("rejected oversized %s (%s > %d bytes)", ev.ResourceType, ev.Request.URL, reserved)
+		recordPrimary(0, nil, ev.Request.URL, errors.New(msg), msg)
 		fail()
 		return
 	}
-	recordPrimary(status, hdr, finalURL, nil)
+
+	// Preserve redirect hops so Chromium resolves relative URLs against the committed destination.
+	if status >= 300 && status < 400 && hdr != nil {
+		if loc := strings.TrimSpace(hdr.Get("Location")); loc != "" {
+			if redirCount.Add(1) > 10 {
+				recordPrimary(status, hdr, ev.Request.URL, errors.New("too many redirects"), "redirect limit exceeded")
+				fail()
+				return
+			}
+			baseU, bErr := url.Parse(ev.Request.URL)
+			relU, rErr := url.Parse(loc)
+			if bErr != nil || rErr != nil {
+				recordPrimary(status, hdr, ev.Request.URL, errors.New("invalid redirect URL"), "")
+				fail()
+				return
+			}
+			nextURL := baseU.ResolveReference(relU).String()
+			if _, vErr := ValidateURL(nextURL, allowLoopback); vErr != nil {
+				recordPrimary(status, hdr, nextURL, vErr, "")
+				fail()
+				return
+			}
+		}
+	}
+
+	recordPrimary(status, hdr, finalURL, nil, "")
 
 	var respHeaders []*fetch.HeaderEntry
 	for k, vals := range hdr {
@@ -578,6 +706,7 @@ func buildIRFromSnapshot(
 	snap *domsnapshot.CaptureSnapshotResult,
 	cssVars map[string]string,
 	vw, vh int,
+	darkMode bool,
 ) (
 	root *LayoutNode,
 	sections []SectionSummary,
@@ -605,8 +734,12 @@ func buildIRFromSnapshot(
 	radiusCount := map[string]int{}
 	shadowCount := map[string]int{}
 
-	var buildDoc func(docIdx int, offsetX, offsetY float64, depth int) *LayoutNode
-	buildDoc = func(docIdx int, offsetX, offsetY float64, depth int) *LayoutNode {
+	defaultGround := [3]float64{1, 1, 1}
+	if darkMode {
+		defaultGround = [3]float64{0x12 / 255.0, 0x12 / 255.0, 0x12 / 255.0}
+	}
+	var buildDoc func(docIdx int, offsetX, offsetY float64, baseBG [3]float64, depth int) *LayoutNode
+	buildDoc = func(docIdx int, offsetX, offsetY float64, baseBG [3]float64, depth int) *LayoutNode {
 		if docIdx < 0 || docIdx >= len(snap.Documents) || depth > 4 {
 			return nil
 		}
@@ -655,6 +788,10 @@ func buildIRFromSnapshot(
 
 		count := len(nodes.NodeName)
 		built := make([]*LayoutNode, count)
+		effBGs := make([][3]float64, count)
+		for i := range effBGs {
+			effBGs[i] = baseBG
+		}
 		var roots []*LayoutNode
 
 		readStyle := func(li int, prop string) string {
@@ -723,27 +860,35 @@ func buildIRFromSnapshot(
 					shadowCount[shStr]++
 				}
 
+				parentBG := baseBG
+				if nodes.ParentIndex != nil && ni < len(nodes.ParentIndex) {
+					pi := int(nodes.ParentIndex[ni])
+					if pi >= 0 && pi < len(effBGs) {
+						parentBG = effBGs[pi]
+					}
+				}
+				nodeBG := parentBG
 				ctxHint := classifyContextHint(ln.Tag, nodes.Attributes, ni, snap.Strings)
 				if rgba, ok := ParseCSSColor(bgCol); ok && rgba[3] > 0.01 {
-					ln.BGColor = a11y.FormatHex([3]float64{rgba[0], rgba[1], rgba[2]})
+					nodeBG = a11y.CompositeOverOpaque(rgba, parentBG)
+					ln.BGColor = a11y.FormatHex(nodeBG)
 					area := math.Min(10, (ln.Box[2]*ln.Box[3])/10000.0+1)
 					samples = append(samples, ColorSample{
-						Color:       bgCol,
+						Color:       ln.BGColor,
 						Context:     ctxHint,
 						AreaWeight:  area,
 						Occurrences: 1,
 					})
 				}
+				effBGs[ni] = nodeBG
+				pairedBG := a11y.FormatHex(nodeBG)
 				if fgCol != "" && !ln.Hidden && ln.Opacity > 0.01 {
 					if rgba, ok := ParseCSSColor(fgCol); ok && rgba[3] > 0.01 {
-						ln.TextColor = a11y.FormatHex([3]float64{rgba[0], rgba[1], rgba[2]})
-						paired := ln.BGColor
-						if paired == "" {
-							paired = "#FFFFFF"
-						}
+						effFG := a11y.CompositeOverOpaque(rgba, nodeBG)
+						ln.TextColor = a11y.FormatHex(effFG)
 						samples = append(samples, ColorSample{
-							Color:       fgCol,
-							PairedBG:    paired,
+							Color:       ln.TextColor,
+							PairedBG:    pairedBG,
 							Context:     "text",
 							IsText:      true,
 							FontSize:    fontSz,
@@ -753,14 +898,11 @@ func buildIRFromSnapshot(
 				}
 				if bw, ok := parsePx(bdW); ok && bw > 0 && bdCol != "" {
 					if rgba, ok := ParseCSSColor(bdCol); ok && rgba[3] > 0.01 {
-						ln.Border = a11y.FormatHex([3]float64{rgba[0], rgba[1], rgba[2]})
-						paired := ln.BGColor
-						if paired == "" {
-							paired = "#FFFFFF"
-						}
+						effBD := a11y.CompositeOverOpaque(rgba, nodeBG)
+						ln.Border = a11y.FormatHex(effBD)
 						samples = append(samples, ColorSample{
-							Color:       bdCol,
-							PairedBG:    paired,
+							Color:       ln.Border,
+							PairedBG:    pairedBG,
 							Context:     "border",
 							IsBorder:    true,
 							Occurrences: 1,
@@ -774,6 +916,11 @@ func buildIRFromSnapshot(
 						Tag:  ln.Tag,
 						Box:  ln.Box,
 					})
+				}
+			} else if nodes.ParentIndex != nil && ni < len(nodes.ParentIndex) {
+				pi := int(nodes.ParentIndex[ni])
+				if pi >= 0 && pi < len(effBGs) {
+					effBGs[ni] = effBGs[pi]
 				}
 			}
 
@@ -805,7 +952,7 @@ func buildIRFromSnapshot(
 			}
 
 			if childDocIdx, ok := contentDocMap[ni]; ok {
-				if frameRoot := buildDoc(childDocIdx, ln.Box[0], ln.Box[1], depth+1); frameRoot != nil {
+				if frameRoot := buildDoc(childDocIdx, ln.Box[0], ln.Box[1], effBGs[ni], depth+1); frameRoot != nil {
 					ln.Children = append(ln.Children, frameRoot)
 				}
 			}
@@ -825,7 +972,7 @@ func buildIRFromSnapshot(
 		return nil
 	}
 
-	root = buildDoc(0, 0, 0, 0)
+	root = buildDoc(0, 0, 0, defaultGround, 0)
 	_ = cssVars
 
 	for f := range fontCount {

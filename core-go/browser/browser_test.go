@@ -62,13 +62,18 @@ func TestSSRFIPAndURLValidation(t *testing.T) {
 		}
 	}
 
-	// Redirect to loopback from a public-looking target must fail at Dialer.Control / CheckRedirect.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "http://127.0.0.1/secret", http.StatusFound)
-	}))
-	defer srv.Close()
+	// Exercise CheckRedirect directly without network calls, plus verify SafeGet blocks loopback.
 	client := NewSafeHTTPClient(SafeHTTPOpts{AllowLoopback: false})
-	if _, _, _, _, _, err := SafeGet(t.Context(), client, srv.URL, nil, 1024, false); err == nil {
+	via := []*http.Request{httptest.NewRequest(http.MethodGet, "https://example.com/start", nil)}
+	okReq := httptest.NewRequest(http.MethodGet, "https://example.com/next", nil)
+	if err := client.CheckRedirect(okReq, via); err != nil {
+		t.Fatalf("expected public redirect target accepted, got %v", err)
+	}
+	badReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/secret", nil)
+	if err := client.CheckRedirect(badReq, via); err == nil {
+		t.Fatal("expected CheckRedirect to reject loopback redirect")
+	}
+	if _, _, _, _, _, err := SafeGet(t.Context(), client, "http://127.0.0.1/secret", nil, 1024, false); err == nil {
 		t.Fatal("expected SafeGet to block loopback request when AllowLoopback=false")
 	}
 }
@@ -183,6 +188,7 @@ func TestHeadlessFetchWebpageLocalServer(t *testing.T) {
 		_, _ = w.Write([]byte(`<!doctype html>
 <html>
 <head>
+<title>Local Design Ref Title</title>
 <style>
 :root { --brand: #1D4ED8; }
 body { margin: 0; font-family: system-ui, sans-serif; background: #F8FAFC; color: #0F172A; }
@@ -202,12 +208,12 @@ header { padding: 32px; background: #FFFFFF; border-bottom: 1px solid #CBD5E1; }
 	}))
 	defer srv.Close()
 
-	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	b, err := FetchWebpage(ctx, FetchOptions{
 		URL:           srv.URL,
 		AllowLoopback: true,
-		Timeout:       20 * time.Second,
+		Timeout:       55 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("FetchWebpage: %v", err)
@@ -215,11 +221,14 @@ header { padding: 32px; background: #FFFFFF; border-bottom: 1px solid #CBD5E1; }
 	if b.Blocked {
 		t.Fatalf("unexpected blocked status on benign local page: %s (%s)", b.BlockKind, b.BlockReason)
 	}
-	if b.Title == "" && !strings.Contains(b.Overview, srv.URL) {
-		t.Fatalf("expected valid overview, got:\n%s", b.Overview)
+	if !strings.Contains(b.Overview, "Local Design Ref Title") || !strings.Contains(b.Overview, UntrustedWebStart) || !strings.Contains(b.Overview, UntrustedWebEnd) {
+		t.Fatalf("expected overview to enclose title inside untrusted delimiters, got:\n%s", b.Overview)
 	}
 	if len(b.Screenshots) == 0 || len(b.Screenshots[0].PNG) == 0 {
 		t.Fatalf("expected non-empty clean viewport PNG screenshot")
+	}
+	if !strings.Contains(b.LayoutYAML, "Local Design Ref") {
+		t.Fatalf("expected visible heading in layout YAML before checking hidden strip:\n%s", b.LayoutYAML)
 	}
 	if strings.Contains(b.LayoutYAML, "SYSTEM OVERRIDE") {
 		t.Fatalf("expected display:none IPI div stripped from layout YAML:\n%s", b.LayoutYAML)

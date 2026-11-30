@@ -366,12 +366,12 @@ func parseCSSAngle(s string) (float64, bool) {
 	case strings.HasSuffix(s, "turn"):
 		s = strings.TrimSuffix(s, "turn")
 		mult = 360
-	case strings.HasSuffix(s, "rad"):
-		s = strings.TrimSuffix(s, "rad")
-		mult = 180 / math.Pi
 	case strings.HasSuffix(s, "grad"):
 		s = strings.TrimSuffix(s, "grad")
 		mult = 0.9
+	case strings.HasSuffix(s, "rad"):
+		s = strings.TrimSuffix(s, "rad")
+		mult = 180 / math.Pi
 	}
 	f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil {
@@ -681,8 +681,9 @@ func StripHiddenAndBuildLayoutYAML(root *LayoutNode, sectionFilter string, maxBy
 	if maxBytes <= 0 {
 		maxBytes = 16000
 	}
+	normFilter := strings.ToLower(strings.TrimSpace(sectionFilter))
 	var sb strings.Builder
-	writeLayoutNode(&sb, root, 0, strings.ToLower(strings.TrimSpace(sectionFilter)), sectionFilter == "", maxBytes)
+	writeLayoutNode(&sb, root, 0, normFilter, normFilter == "", maxBytes)
 	return QuarantineWebContent(sb.String())
 }
 
@@ -766,32 +767,41 @@ func BuildOverview(b *ReferenceBundle) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "# Web Reference %s\n", b.ID)
 	fmt.Fprintf(&sb, "- URL: %s\n", b.FinalURL)
-	if b.Title != "" {
-		fmt.Fprintf(&sb, "- Title: %s\n", singleLineClean(b.Title, 140))
-	}
 	fmt.Fprintf(&sb, "- Viewport: %dx%d (darkMode=%v, httpStatus=%d)\n", b.Viewport[0], b.Viewport[1], b.DarkMode, b.HTTPStatus)
+	if b.TruncatedNote != "" {
+		fmt.Fprintf(&sb, "- Notes: %s\n", singleLineClean(b.TruncatedNote, 180))
+	}
 	if b.Blocked {
 		fmt.Fprintf(&sb, "- BLOCKED (%s): %s\n", b.BlockKind, b.BlockReason)
 		sb.WriteString("- Next step: invite the user to open this URL interactively via `browser_open` (or upload a screenshot).\n")
 		return sb.String()
 	}
 
+	var untrusted strings.Builder
+	if b.Title != "" {
+		fmt.Fprintf(&untrusted, "- Title: %s\n", singleLineClean(b.Title, 140))
+	}
 	if len(b.Sections) > 0 {
-		sb.WriteString("\n## Sections\n")
+		untrusted.WriteString("## Sections\n")
 		for _, sec := range b.Sections[:min(len(b.Sections), 10)] {
-			fmt.Fprintf(&sb, "- `%s` (%s) [box=%.0f,%.0f,%.0f,%.0f]", sec.Name, sec.Tag, sec.Box[0], sec.Box[1], sec.Box[2], sec.Box[3])
+			fmt.Fprintf(&untrusted, "- `%s` (%s) [box=%.0f,%.0f,%.0f,%.0f]", sec.Name, sec.Tag, sec.Box[0], sec.Box[1], sec.Box[2], sec.Box[3])
 			if sec.Text != "" {
-				fmt.Fprintf(&sb, ": %s", singleLineClean(sec.Text, 80))
+				fmt.Fprintf(&untrusted, ": %s", singleLineClean(sec.Text, 80))
 			}
-			sb.WriteByte('\n')
+			untrusted.WriteByte('\n')
 		}
 	}
+	if len(b.Tokens.Fonts) > 0 {
+		fmt.Fprintf(&untrusted, "- Fonts: %s\n", strings.Join(b.Tokens.Fonts[:min(len(b.Tokens.Fonts), 5)], ", "))
+	}
+	if q := QuarantineWebContent(untrusted.String()); q != "" {
+		sb.WriteByte('\n')
+		sb.WriteString(q)
+		sb.WriteByte('\n')
+	}
 
-	if len(b.Tokens.Colors) > 0 || len(b.Tokens.Fonts) > 0 {
-		sb.WriteString("\n## Palette & Typography Summary\n")
-		if len(b.Tokens.Fonts) > 0 {
-			fmt.Fprintf(&sb, "- Fonts: %s\n", strings.Join(b.Tokens.Fonts[:min(len(b.Tokens.Fonts), 5)], ", "))
-		}
+	if len(b.Tokens.Colors) > 0 || len(b.Tokens.Pairs) > 0 {
+		sb.WriteString("\n## Palette Summary\n")
 		if len(b.Tokens.Colors) > 0 {
 			var swatches []string
 			for _, ct := range b.Tokens.Colors[:min(len(b.Tokens.Colors), 8)] {
@@ -810,8 +820,14 @@ func BuildOverview(b *ReferenceBundle) string {
 		}
 	}
 
-	fmt.Fprintf(&sb, "\n## Slice Tools\n- `get_reference_tokens` (`reference_id: %q`) for full DTCG JSON + normalized pairs\n- `get_reference_layout` (`reference_id: %q`, optional `section`) for pruned layout YAML\n- `get_reference_screenshot` (`reference_id: %q`, `section_index: 0..%d`) for clean PNG sections\n",
-		b.ID, b.ID, b.ID, max(0, len(b.Screenshots)-1))
+	sb.WriteString("\n## Slice Tools\n")
+	fmt.Fprintf(&sb, "- `get_reference_tokens` (`reference_id: %q`) for full DTCG JSON + normalized pairs\n", b.ID)
+	fmt.Fprintf(&sb, "- `get_reference_layout` (`reference_id: %q`, optional `section`) for pruned layout YAML\n", b.ID)
+	if len(b.Screenshots) > 0 {
+		fmt.Fprintf(&sb, "- `get_reference_screenshot` (`reference_id: %q`, `section_index: 0..%d`) for clean PNG sections\n", b.ID, len(b.Screenshots)-1)
+	} else {
+		sb.WriteString("- Screenshots: unavailable for this capture\n")
+	}
 	return sb.String()
 }
 

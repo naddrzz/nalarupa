@@ -17,6 +17,7 @@ type Manager struct {
 	refs         map[string]*ReferenceBundle
 	refOrder     []string
 	session      *Session
+	closeGen     uint64
 	allowLoop    bool
 	onAnnotation func(Annotation)
 	onStatus     func(SessionStatus)
@@ -84,7 +85,7 @@ func (m *Manager) Put(b *ReferenceBundle) {
 	}
 }
 
-// Get retrieves a stored ReferenceBundle by opaque reference_id.
+// Get retrieves a stored ReferenceBundle by opaque reference_id and refreshes LRU recency.
 func (m *Manager) Get(refID string) (*ReferenceBundle, error) {
 	id := strings.TrimSpace(refID)
 	if id == "" {
@@ -95,6 +96,12 @@ func (m *Manager) Get(refID string) (*ReferenceBundle, error) {
 	b, ok := m.refs[id]
 	if !ok {
 		return nil, fmt.Errorf("unknown reference_id %q (fetch_webpage first)", id)
+	}
+	for i, oid := range m.refOrder {
+		if oid == id {
+			m.refOrder = append(append(m.refOrder[:i], m.refOrder[i+1:]...), id)
+			break
+		}
 	}
 	return b, nil
 }
@@ -107,6 +114,7 @@ func (m *Manager) Open(ctx context.Context, targetURL string, annotate bool) (Se
 	allowLoop := m.allowLoop
 	onAnn := m.onAnnotation
 	onSt := m.onStatus
+	startGen := m.closeGen
 	m.mu.Unlock()
 
 	if sess != nil && sess.Status().Open {
@@ -115,20 +123,66 @@ func (m *Manager) Open(ctx context.Context, targetURL string, annotate bool) (Se
 		}
 		if annotate {
 			_ = sess.SetMode("inspect")
+		} else {
+			_ = sess.SetMode("off")
 		}
 		return sess.Status(), nil
 	}
 
-	newSess, err := OpenSession(context.Background(), dataDir, targetURL, allowLoop, onAnn, onSt)
+	var holder struct {
+		mu   sync.Mutex
+		sess *Session
+	}
+	wrappedStatus := func(st SessionStatus) {
+		holder.mu.Lock()
+		me := holder.sess
+		holder.mu.Unlock()
+		if me == nil {
+			return
+		}
+		m.mu.Lock()
+		cur := m.session
+		m.mu.Unlock()
+		if cur != nil && cur != me {
+			return
+		}
+		if !st.Open {
+			m.mu.Lock()
+			if m.session == me {
+				m.session = nil
+			}
+			m.mu.Unlock()
+		}
+		if onSt != nil {
+			onSt(st)
+		}
+	}
+
+	newSess, err := OpenSession(context.Background(), dataDir, targetURL, allowLoop, onAnn, wrappedStatus)
 	if err != nil {
 		return SessionStatus{Open: false, Error: err.Error()}, err
 	}
+	holder.mu.Lock()
+	holder.sess = newSess
+	holder.mu.Unlock()
+
 	m.mu.Lock()
+	if m.closeGen != startGen {
+		m.mu.Unlock()
+		_ = newSess.Close()
+		return SessionStatus{Open: false}, errors.New("browser manager was closed while opening session")
+	}
+	prev := m.session
 	m.session = newSess
 	m.mu.Unlock()
+	if prev != nil && prev != newSess {
+		_ = prev.Close()
+	}
+
 	if annotate {
 		_ = newSess.SetMode("inspect")
 	}
+	wrappedStatus(newSess.Status())
 	return newSess.Status(), nil
 }
 
@@ -173,6 +227,7 @@ func (m *Manager) Status() SessionStatus {
 // Close shuts down any active interactive browser window cleanly.
 func (m *Manager) Close() error {
 	m.mu.Lock()
+	m.closeGen++
 	sess := m.session
 	m.session = nil
 	m.mu.Unlock()

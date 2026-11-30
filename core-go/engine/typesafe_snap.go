@@ -936,7 +936,7 @@ func (e *Engine) restoreScreenToRoot(
 		}
 	}
 
-	screenChanged := !jsonv.Equal(curScreen, best.ScreenNode)
+	screenChanged := !sameScreenWithoutPlacement(curScreen, best.ScreenNode)
 	if !screenChanged && len(restoreVars) == 0 && len(restoreComps) == 0 {
 		return false, 0
 	}
@@ -966,7 +966,8 @@ func (e *Engine) restoreScreenToRoot(
 
 	before := cloneRoot(e.Doc.Root)
 	if screenChanged {
-		replaceNodeInRootByID(e.Doc.Root, plan.ID, jsonv.Clone(best.ScreenNode))
+		restored := copyScreenWithLivePlacement(best.ScreenNode, curScreen)
+		replaceNodeInRootByID(e.Doc.Root, plan.ID, restored)
 	}
 	if len(restoreVars) > 0 {
 		varsObj := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
@@ -978,11 +979,28 @@ func (e *Engine) restoreScreenToRoot(
 			varsObj.Set(vn, jsonv.Clone(def))
 		}
 	}
-	for cid, comp := range restoreComps {
-		cloned := jsonv.Clone(comp)
-		if !replaceNodeInRootByID(e.Doc.Root, cid, cloned) {
-			if kids := jsonv.Arr(jsonv.Get(e.Doc.Root, "children")); kids != nil {
-				kids.Items = slices.Insert(kids.Items, 0, cloned)
+	if len(restoreComps) > 0 {
+		// Restore outer components before nested components so restoring a parent restores its children once.
+		compIDs := make([]string, 0, len(restoreComps))
+		compLens := make(map[string]int, len(restoreComps))
+		for cid, comp := range restoreComps {
+			compIDs = append(compIDs, cid)
+			compLens[cid] = len(jsonv.Marshal(comp))
+		}
+		slices.SortFunc(compIDs, func(a, b string) int {
+			if compLens[a] != compLens[b] {
+				return compLens[b] - compLens[a]
+			}
+			return strings.Compare(a, b)
+		})
+		for _, cid := range compIDs {
+			cloned := jsonv.Clone(restoreComps[cid])
+			if !replaceNodeInRootByID(e.Doc.Root, cid, cloned) {
+				if e.Doc.Find(cid) == nil {
+					if kids := jsonv.Arr(jsonv.Get(e.Doc.Root, "children")); kids != nil {
+						kids.Items = slices.Insert(kids.Items, 0, cloned)
+					}
+				}
 			}
 		}
 	}
@@ -1001,6 +1019,25 @@ func (e *Engine) restoreScreenToRoot(
 // ApplyTypeSafeEvaluationResult records a completed TypeSafe + deterministic a11y evaluation under EditGate+Lock,
 // performing monotonic rollback via e.Commit(before) when an auto-revision increases deterministic a11y
 // violations, introduces a new violation class, or drops TypeSafe visual score below the turn's prior best.
+func copyScreenWithLivePlacement(src, live jsonv.Value) jsonv.Value {
+	cloned := jsonv.Clone(src)
+	if obj := jsonv.Obj(cloned); obj != nil {
+		if lObj := jsonv.Obj(live); lObj != nil {
+			if x, ok := lObj.Get("x"); ok {
+				obj.Set("x", jsonv.Clone(x))
+			}
+			if y, ok := lObj.Get("y"); ok {
+				obj.Set("y", jsonv.Clone(y))
+			}
+		}
+	}
+	return cloned
+}
+
+func sameScreenWithoutPlacement(cur, best jsonv.Value) bool {
+	return jsonv.Equal(cur, copyScreenWithLivePlacement(best, cur))
+}
+
 func (e *Engine) ApplyTypeSafeEvaluationResult(
 	plan ScreenEvalPlan,
 	dec *typesafe.Decision,
@@ -1039,6 +1076,7 @@ func (e *Engine) ApplyTypeSafeEvaluationResult(
 
 	maxRevs := e.TypeSafeEffectiveMaxRevisions()
 	best := e.Agent.BestScreenSnapshots[plan.ID]
+	regressed := false
 	if best != nil && best.Hash != plan.Hash {
 		a11yCountWorse := hasA11y && best.HasA11y && a11yViolations > best.A11yViolations
 		a11yNewClass := false
@@ -1051,7 +1089,8 @@ func (e *Engine) ApplyTypeSafeEvaluationResult(
 			}
 		}
 		scoreDropped := dec != nil && best.HasTypeSafe && dec.Score < best.TypeSafeScore
-		if a11yCountWorse || a11yNewClass || scoreDropped {
+		regressed = a11yCountWorse || a11yNewClass || scoreDropped
+		if regressed {
 			rolled, restoredHash := e.restoreScreenToRoot(plan, best, reusableByID, a11yCountWorse || a11yNewClass, scoreDropped, a11yNodeIDs, a11yVars)
 			if rolled {
 				if restoredHash == best.Hash {
@@ -1081,6 +1120,23 @@ func (e *Engine) ApplyTypeSafeEvaluationResult(
 					}
 				}
 				cur := e.Agent.ScreenEvalRevisions[plan.ID]
+				if restoredHash != best.Hash {
+					canRev := dec != nil && dec.Verdict != "pass" && maxRevs > 0 && cur < maxRevs
+					if canRev && consumeRevision {
+						cur++
+						e.Agent.ScreenEvalRevisions[plan.ID] = cur
+					}
+					note := fmt.Sprintf("Partially restored %q (%s) because a shared variable or component is in use by another screen.", plan.Name, plan.ID)
+					return ScreenEvalOutcome{
+						Attempt:      cur,
+						MaxRevs:      maxRevs,
+						CanRevise:    canRev,
+						SameDoc:      true,
+						RolledBack:   true,
+						RollbackNote: note,
+						RestoredHash: restoredHash,
+					}
+				}
 				note := fmt.Sprintf("Rolled back %q (%s) to turn best (score %d/100) after revision regression.", plan.Name, plan.ID, best.TypeSafeScore)
 				return ScreenEvalOutcome{
 					Attempt:      cur,
@@ -1095,7 +1151,7 @@ func (e *Engine) ApplyTypeSafeEvaluationResult(
 		}
 	}
 
-	// Update best snapshot when none recorded yet or revision improved / held parity without regressing.
+	// Update best snapshot only when not regressed (blocked rollback preserves the prior turn best).
 	snapScreen := plan.ScreenNode
 	if snapScreen == nil {
 		snapScreen = cloneRoot(jsonv.Obj(curScreen))
@@ -1124,7 +1180,7 @@ func (e *Engine) ApplyTypeSafeEvaluationResult(
 		nextBest.TypeSafeScore = dec.Score
 		nextBest.HasTypeSafe = true
 	}
-	if best == nil || best.Hash != plan.Hash || (!best.HasTypeSafe && nextBest.HasTypeSafe) || (dec != nil && dec.Score >= best.TypeSafeScore) {
+	if !regressed && (best == nil || best.Hash != plan.Hash || (!best.HasTypeSafe && nextBest.HasTypeSafe) || (dec != nil && dec.Score >= best.TypeSafeScore)) {
 		e.Agent.BestScreenSnapshots[plan.ID] = nextBest
 	}
 

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -80,6 +81,9 @@ func TestAgentBrowserPollEventsAndAnnotationAttachment(t *testing.T) {
 	}
 	if len(a.AgentUI.PendingImages) != 1 {
 		t.Fatalf("expected 1 attached image from browser_annotation, got %d", len(a.AgentUI.PendingImages))
+	}
+	if !strings.Contains(a.AgentUI.Draft, ".hero-cta") || !strings.Contains(a.AgentUI.Draft, "Primary CTA styling") {
+		t.Fatalf("expected annotation selector & note appended to composer Draft, got %q", a.AgentUI.Draft)
 	}
 
 	// Blocked reference_ready shows guidance status without clearing open state.

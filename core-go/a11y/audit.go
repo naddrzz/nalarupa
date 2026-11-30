@@ -1397,6 +1397,7 @@ func expandIsoLayers(iso []isoLayer) [][]isoLayer {
 			}
 		}
 		var next [][]isoLayer
+	outerLoop:
 		for _, c := range combos {
 			for _, v := range variants {
 				cp := make([]isoLayer, len(c)+1)
@@ -1404,7 +1405,7 @@ func expandIsoLayers(iso []isoLayer) [][]isoLayer {
 				cp[len(c)] = v
 				next = append(next, cp)
 				if len(next) >= 12 {
-					return next
+					break outerLoop
 				}
 			}
 		}
@@ -1814,6 +1815,19 @@ func (c *auditCtx) checkTextNode(n *resolve.RNode, parent *resolve.RNode, outer 
 			return compositeThroughIso(cand, worst.leafAlpha, worst.isoStack, worst.outerBG)
 		}
 		sugHex, sugOK := SuggestCompliantHexWithEval(worst.leafFG, need, reqDeltaL, evalFn)
+		if sugOK {
+			if sugRGBA, ok := ParseHex(sugHex); ok {
+				cand := [3]float64{sugRGBA[0], sugRGBA[1], sugRGBA[2]}
+				for _, p := range pairs {
+					cFG, cBG := compositeThroughIso(cand, p.leafAlpha, p.isoStack, p.outerBG)
+					if ContrastRatio(cFG, cBG) < need {
+						sugOK = false
+						sugHex = ""
+						break
+					}
+				}
+			}
+		}
 		if hasGrad {
 			scrimHex, scrimOp, scrimOK := SuggestScrimWithEval(need, func(scrimRGB [3]float64, op float64) ([3]float64, [3]float64) {
 				scrimmed := CompositeOverOpaque([4]float64{scrimRGB[0], scrimRGB[1], scrimRGB[2], op}, worst.effBG)
@@ -1831,7 +1845,7 @@ func (c *auditCtx) checkTextNode(n *resolve.RNode, parent *resolve.RNode, outer 
 				fix += fmt.Sprintf("add a %s scrim (opacity %.2f+)", scrimHex, scrimOp)
 			}
 			if fix == "" {
-				fix = "increase text opacity or add an opaque scrim"
+				fix = "add a solid/translucent backdrop scrim or increase text opacity"
 			}
 			c.findings = append(c.findings, Finding{
 				Class:         ClassGradientScrim,
@@ -2055,6 +2069,16 @@ func (c *auditCtx) evalRasterScrim(
 	})
 }
 
+func pairSamePolarityPassing(fgB, bgB, fgW, bgW [3]float64, need float64) bool {
+	if ContrastRatio(fgB, bgB) < need || ContrastRatio(fgW, bgW) < need {
+		return false
+	}
+	// If background luminance crosses foreground luminance between black and white, intermediate mid-gray pixels can match fg.
+	dB := RelativeLuminance(fgB) - RelativeLuminance(bgB)
+	dW := RelativeLuminance(fgW) - RelativeLuminance(bgW)
+	return (dB > 0 && dW > 0) || (dB < 0 && dW < 0)
+}
+
 func scrimProvenSufficient(leafFGs []bgSample, iso []isoLayer, outer bgLayer, insideIsoIdx int, need float64) bool {
 	if len(leafFGs) == 0 || insideIsoIdx >= 0 {
 		return false
@@ -2067,12 +2091,12 @@ func scrimProvenSufficient(leafFGs []bgSample, iso []isoLayer, outer bgLayer, in
 				if sc.rgba[3] <= 0 {
 					continue
 				}
-				for _, extreme := range [][3]float64{{0, 0, 0}, {1, 1, 1}} {
-					scrimmed := CompositeOverOpaque(sc.rgba, extreme)
-					effFG := CompositeOverOpaque([4]float64{fgRGB[0], fgRGB[1], fgRGB[2], fg[3]}, scrimmed)
-					if ContrastRatio(effFG, scrimmed) < need {
-						return false
-					}
+				bgB := CompositeOverOpaque(sc.rgba, [3]float64{0, 0, 0})
+				fgB := CompositeOverOpaque([4]float64{fgRGB[0], fgRGB[1], fgRGB[2], fg[3]}, bgB)
+				bgW := CompositeOverOpaque(sc.rgba, [3]float64{1, 1, 1})
+				fgW := CompositeOverOpaque([4]float64{fgRGB[0], fgRGB[1], fgRGB[2], fg[3]}, bgW)
+				if !pairSamePolarityPassing(fgB, bgB, fgW, bgW, need) {
+					return false
 				}
 			}
 			return true
@@ -2097,12 +2121,10 @@ func scrimProvenSufficient(leafFGs []bgSample, iso []isoLayer, outer bgLayer, in
 		if !hasUnder {
 			return false
 		}
-		// Check worst-case black and white photo pixels through the full iso stack.
-		for _, extreme := range [][3]float64{{0, 0, 0}, {1, 1, 1}} {
-			effFG, effBG := compositeThroughIso(fgRGB, fg[3], iv, extreme)
-			if ContrastRatio(effFG, effBG) < need {
-				return false
-			}
+		fgB, bgB := compositeThroughIso(fgRGB, fg[3], iv, [3]float64{0, 0, 0})
+		fgW, bgW := compositeThroughIso(fgRGB, fg[3], iv, [3]float64{1, 1, 1})
+		if !pairSamePolarityPassing(fgB, bgB, fgW, bgW, need) {
+			return false
 		}
 	}
 	return true

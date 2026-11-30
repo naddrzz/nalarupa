@@ -435,25 +435,31 @@ func NormalizePalettePair(fgHex, bgHex string, targetRatio float64) (normFgHex, 
 	}
 	fgRGB := [3]float64{fgRGBA[0], fgRGBA[1], fgRGBA[2]}
 	bgRGB := [3]float64{bgRGBA[0], bgRGBA[1], bgRGBA[2]}
-	effFG := CompositeOverOpaque(fgRGBA, bgRGB)
-	curRatio := ContrastRatio(effFG, bgRGB)
-	canonBG := FormatHex(bgRGB)
+	if fgRGBA[3] < 1 {
+		fgRGB = CompositeOverOpaque(fgRGBA, bgRGB)
+	}
 	canonFG := FormatHex(fgRGB)
+	canonBG := FormatHex(bgRGB)
+	parsedFG, _ := ParseHex(canonFG)
+	parsedBG, _ := ParseHex(canonBG)
+	opaqueFG := [3]float64{parsedFG[0], parsedFG[1], parsedFG[2]}
+	opaqueBG := [3]float64{parsedBG[0], parsedBG[1], parsedBG[2]}
+	curRatio := ContrastRatio(opaqueFG, opaqueBG)
 
 	if curRatio >= targetRatio {
 		return canonFG, canonBG, curRatio, false
 	}
-	if newFG, ok := SuggestCompliantHex(fgRGB, fgRGBA[3], bgRGB, targetRatio, 0); ok {
+	if newFG, ok := SuggestCompliantHex(opaqueFG, 1, opaqueBG, targetRatio, 0); ok {
 		newFGVal, _ := ParseHex(newFG)
-		newRatio := ContrastRatio(CompositeOverOpaque([4]float64{newFGVal[0], newFGVal[1], newFGVal[2], fgRGBA[3]}, bgRGB), bgRGB)
+		newRatio := ContrastRatio([3]float64{newFGVal[0], newFGVal[1], newFGVal[2]}, opaqueBG)
 		return newFG, canonBG, newRatio, true
 	}
-	if newBG, ok := SuggestCompliantHexWithEval(bgRGB, targetRatio, 0, func(candBG [3]float64) ([3]float64, [3]float64) {
-		return CompositeOverOpaque(fgRGBA, candBG), candBG
+	if newBG, ok := SuggestCompliantHexWithEval(opaqueBG, targetRatio, 0, func(candBG [3]float64) ([3]float64, [3]float64) {
+		return opaqueFG, candBG
 	}); ok {
 		newBGVal, _ := ParseHex(newBG)
 		newBGRGB := [3]float64{newBGVal[0], newBGVal[1], newBGVal[2]}
-		newRatio := ContrastRatio(CompositeOverOpaque(fgRGBA, newBGRGB), newBGRGB)
+		newRatio := ContrastRatio(opaqueFG, newBGRGB)
 		return canonFG, newBG, newRatio, true
 	}
 	return canonFG, canonBG, curRatio, false

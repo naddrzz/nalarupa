@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	stdruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -52,22 +53,28 @@ type SessionStatus struct {
 	Error           string `json:"error,omitempty"`
 }
 
-// Session manages one interactive VisibleWindow + KeepOpen Chrome/Edge session for direct visual annotation.
+// Session manages one interactive VisibleWindow Chrome/Edge session for direct visual annotation.
 type Session struct {
-	mu           sync.Mutex
-	allocCancel  context.CancelFunc
-	tabCtx       context.Context
-	tabCancel    context.CancelFunc
-	job          *ProcessJob
-	mode         string // "off" | "inspect" | "area" | "pin"
-	currentURL   string
-	title        string
-	annotations  []Annotation
-	closed       bool
-	allowLoop    bool
-	onAnnotation func(Annotation)
-	onStatus     func(SessionStatus)
+	mu             sync.Mutex
+	pubMu          sync.Mutex
+	allocCancel    context.CancelFunc
+	tabCtx         context.Context
+	tabCancel      context.CancelFunc
+	job            *ProcessJob
+	tempProfileDir string
+	mode           string // "off" | "inspect" | "area" | "pin"
+	currentURL     string
+	title          string
+	topFrameID     cdp.FrameID
+	overlayCtxID   runtime.ExecutionContextID
+	annotations    []Annotation
+	closed         bool
+	allowLoop      bool
+	onAnnotation   func(Annotation)
+	onStatus       func(SessionStatus)
 }
+
+const overlayWorldName = "__nalarupa_overlay_world"
 
 func newAnnID() string {
 	var b [4]byte
@@ -93,6 +100,7 @@ func OpenSession(
 		return nil, errors.New("no Chrome or Microsoft Edge executable found on PATH or standard install paths")
 	}
 
+	var tempProfileDir string
 	profileDir := filepath.Join(strings.TrimSpace(dataDir), "browser-profile")
 	if strings.TrimSpace(dataDir) == "" {
 		var err error
@@ -100,37 +108,49 @@ func OpenSession(
 		if err != nil {
 			return nil, err
 		}
-	} else if err := os.MkdirAll(profileDir, 0o777); err != nil {
-		return nil, err
+		tempProfileDir = profileDir
+	} else {
+		if err := os.MkdirAll(profileDir, 0o700); err != nil {
+			return nil, err
+		}
+		if stdruntime.GOOS != "windows" {
+			_ = os.Chmod(profileDir, 0o700)
+			if st, err := os.Stat(profileDir); err != nil || st.Mode().Perm()&0o077 != 0 {
+				return nil, fmt.Errorf("browser profile directory %q must be owner-only", profileDir)
+			}
+		}
 	}
 
 	job, err := NewProcessJob()
 	if err != nil {
+		if tempProfileDir != "" {
+			_ = os.RemoveAll(tempProfileDir)
+		}
 		return nil, err
 	}
 
-	// KeepOpen requires remote.WebSocket + persistent UserDataDir (pipe mode cannot detach).
+	// VisibleWindow + remote.WebSocket without KeepOpen ensures allocCancel terminates Chrome on all OSes.
 	allocOpts := append(chromedp.DefaultExecAllocatorOptions[:],
 		chromedp.ExecPath(execPath),
 		chromedp.UserDataDir(profileDir),
 		chromedp.VisibleWindow,
 		remote.WebSocket,
-		chromedp.KeepOpen,
 	)
 
 	allocCtx, allocCancel := chromedp.NewExecAllocator(parentCtx, allocOpts...)
 	tabCtx, tabCancel := chromedp.NewContext(allocCtx)
 
 	s := &Session{
-		allocCancel:  allocCancel,
-		tabCtx:       tabCtx,
-		tabCancel:    tabCancel,
-		job:          job,
-		mode:         "off",
-		currentURL:   targetURL,
-		allowLoop:    allowLoopback,
-		onAnnotation: onAnnotation,
-		onStatus:     onStatus,
+		allocCancel:    allocCancel,
+		tabCtx:         tabCtx,
+		tabCancel:      tabCancel,
+		job:            job,
+		tempProfileDir: tempProfileDir,
+		mode:           "off",
+		currentURL:     targetURL,
+		allowLoop:      allowLoopback,
+		onAnnotation:   onAnnotation,
+		onStatus:       onStatus,
 	}
 
 	if err := chromedp.Listen(tabCtx, func(ev any) {
@@ -141,13 +161,19 @@ func OpenSession(
 			go s.handleAreaScreenshot(e.Viewport)
 		case *runtime.EventBindingCalled:
 			if e.Name == "__nalarupaEmitAnnotation" {
-				go s.handleOverlayBinding(e.Payload)
+				if oid := s.getOverlayCtxID(); oid != 0 && e.ExecutionContextID == oid {
+					go s.handleOverlayBinding(e.Payload)
+				}
 			}
 		case *page.EventLoadEventFired:
 			go s.onPageLoaded()
 		case *page.EventFrameNavigated:
 			if e.Frame != nil && e.Frame.ParentID == "" && e.Frame.URL != "" {
 				s.mu.Lock()
+				if e.Frame.ID != "" {
+					s.topFrameID = e.Frame.ID
+				}
+				s.overlayCtxID = 0
 				s.currentURL = e.Frame.URL
 				s.mu.Unlock()
 				s.emitStatus()
@@ -157,22 +183,51 @@ func OpenSession(
 		tabCancel()
 		allocCancel()
 		_ = job.Close()
+		if tempProfileDir != "" {
+			_ = os.RemoveAll(tempProfileDir)
+		}
 		return nil, err
 	}
 	if cctx := chromedp.FromContext(tabCtx); cctx != nil && cctx.Browser != nil && cctx.Browser.Process() != nil {
-		_ = job.AssignPID(cctx.Browser.Process().Pid)
+		if err := job.AssignPID(cctx.Browser.Process().Pid); err != nil {
+			tabCancel()
+			allocCancel()
+			_ = job.Close()
+			if tempProfileDir != "" {
+				_ = os.RemoveAll(tempProfileDir)
+			}
+			return nil, fmt.Errorf("assign browser process to job: %w", err)
+		}
 	}
+
+	go func() {
+		<-tabCtx.Done()
+		_ = s.Close()
+	}()
 
 	_, _ = chromedp.Call(tabCtx, dom.Enable, dom.EnableParams{})
 	_, _ = chromedp.Call(tabCtx, css.Enable, cdp.Empty{})
 	_, _ = chromedp.Call(tabCtx, overlay.Enable, cdp.Empty{})
 	_, _ = chromedp.Call(tabCtx, page.Enable, page.EnableParams{})
 	_, _ = chromedp.Call(tabCtx, runtime.Enable, cdp.Empty{})
-	_, _ = chromedp.Call(tabCtx, runtime.AddBinding, runtime.AddBindingParams{Name: "__nalarupaEmitAnnotation"})
+	_, _ = chromedp.Call(tabCtx, runtime.AddBinding, runtime.AddBindingParams{
+		Name:                 "__nalarupaEmitAnnotation",
+		ExecutionContextName: overlayWorldName,
+	})
 
-	if _, err := chromedp.Call(tabCtx, page.Navigate, page.NavigateParams{URL: targetURL}); err != nil {
+	navRes, err := chromedp.Call(tabCtx, page.Navigate, page.NavigateParams{URL: targetURL})
+	if err != nil {
 		_ = s.Close()
 		return nil, err
+	}
+	if navRes.ErrorText != "" {
+		_ = s.Close()
+		return nil, fmt.Errorf("navigate %s: %s", targetURL, navRes.ErrorText)
+	}
+	if navRes.FrameID != "" {
+		s.mu.Lock()
+		s.topFrameID = navRes.FrameID
+		s.mu.Unlock()
 	}
 	s.emitStatus()
 	return s, nil
@@ -253,7 +308,7 @@ func (s *Session) SetMode(mode string) error {
 	s.mu.Lock()
 	s.mode = mode
 	s.mu.Unlock()
-	_, _ = evalJS(ctx, overlaySetModeJS(mode))
+	s.evalOverlay(ctx, overlaySetModeJS(mode))
 	s.emitStatus()
 	return nil
 }
@@ -269,11 +324,24 @@ func (s *Session) Navigate(targetURL string) error {
 		return errors.New("browser session is closed")
 	}
 	ctx := s.tabCtx
-	s.currentURL = targetURL
 	s.mu.Unlock()
-	_, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: targetURL})
+	navRes, err := chromedp.Call(ctx, page.Navigate, page.NavigateParams{URL: targetURL})
+	if err != nil {
+		return err
+	}
+	if navRes.ErrorText != "" {
+		return fmt.Errorf("navigate %s: %s", targetURL, navRes.ErrorText)
+	}
+	s.mu.Lock()
+	if navRes.FrameID != "" {
+		s.topFrameID = navRes.FrameID
+	}
+	if s.currentURL == "" {
+		s.currentURL = targetURL
+	}
+	s.mu.Unlock()
 	s.emitStatus()
-	return err
+	return nil
 }
 
 // PinSelector highlights selector in the closed Shadow DOM overlay and records a note annotation.
@@ -334,7 +402,8 @@ func (s *Session) PinSelector(selector, note string) (*Annotation, error) {
 			}
 		})
 	}
-	crop := captureViewportClip(ctx, box[0], box[1], box[2], box[3])
+	sx, sy := scrollOffsets(ctx)
+	crop := captureViewportClip(ctx, box[0]+sx, box[1]+sy, math.Max(16, box[2]), math.Max(16, box[3]))
 
 	s.mu.Lock()
 	urlStr, title := s.currentURL, s.title
@@ -357,14 +426,23 @@ func (s *Session) PinSelector(selector, note string) (*Annotation, error) {
 		ann.CropB64 = base64.StdEncoding.EncodeToString(crop)
 	}
 	s.recordAnnotation(ann)
-	_, _ = evalJS(ctx, overlayAddPinJS(ann.Selector, ann.Note, len(s.Annotations())))
+	s.evalOverlay(ctx, overlayAddPinJS(ann.Selector, ann.Note, len(s.Annotations())))
 	return &ann, nil
 }
 
 // CaptureSelection retrieves an existing annotation by ID (or newest), or captures selector on demand.
 func (s *Session) CaptureSelection(annotationID, selector string, includeStyles bool) (*Annotation, error) {
 	if strings.TrimSpace(selector) != "" {
-		return s.PinSelector(selector, "")
+		ann, err := s.PinSelector(selector, "")
+		if err != nil {
+			return nil, err
+		}
+		if !includeStyles {
+			cp := *ann
+			cp.Styles = nil
+			return &cp, nil
+		}
+		return ann, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -408,6 +486,7 @@ func (s *Session) Close() error {
 	tabCancel := s.tabCancel
 	allocCancel := s.allocCancel
 	job := s.job
+	tempDir := s.tempProfileDir
 	s.mu.Unlock()
 
 	if tabCancel != nil {
@@ -420,12 +499,24 @@ func (s *Session) Close() error {
 	if job != nil {
 		err = job.Close()
 	}
+	if tempDir != "" {
+		_ = os.RemoveAll(tempDir)
+	}
+	// Wait for any in-flight accepted annotation callback to finish before emitting closed status.
+	s.pubMu.Lock()
+	s.pubMu.Unlock()
 	s.emitStatus()
 	return err
 }
 
 func (s *Session) recordAnnotation(ann Annotation) {
+	s.pubMu.Lock()
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		s.pubMu.Unlock()
+		return
+	}
 	s.annotations = append(s.annotations, ann)
 	if len(s.annotations) > 32 {
 		s.annotations = s.annotations[len(s.annotations)-32:]
@@ -435,7 +526,63 @@ func (s *Session) recordAnnotation(ann Annotation) {
 	if cb != nil {
 		cb(ann)
 	}
+	s.pubMu.Unlock()
 	s.emitStatus()
+}
+
+func (s *Session) getOverlayCtxID() runtime.ExecutionContextID {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.overlayCtxID
+}
+
+func (s *Session) ensureOverlayWorld(ctx context.Context) runtime.ExecutionContextID {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return 0
+	}
+	oid := s.overlayCtxID
+	fid := s.topFrameID
+	s.mu.Unlock()
+	if oid != 0 {
+		return oid
+	}
+	if fid == "" {
+		if ft, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{}); err == nil && ft.FrameTree != nil && ft.FrameTree.Frame != nil {
+			fid = ft.FrameTree.Frame.ID
+		}
+	}
+	if fid == "" {
+		return 0
+	}
+	res, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{
+		FrameID:   fid,
+		WorldName: overlayWorldName,
+	})
+	if err != nil || res.ExecutionContextID == 0 {
+		return 0
+	}
+	s.mu.Lock()
+	if !s.closed {
+		if s.topFrameID == "" {
+			s.topFrameID = fid
+		}
+		if s.overlayCtxID == 0 {
+			s.overlayCtxID = res.ExecutionContextID
+		}
+		oid = s.overlayCtxID
+	}
+	s.mu.Unlock()
+	return oid
+}
+
+func (s *Session) evalOverlay(ctx context.Context, expr string) {
+	oid := s.ensureOverlayWorld(ctx)
+	if oid == 0 {
+		return
+	}
+	_, _ = evalJSInContext(ctx, oid, expr)
 }
 
 func (s *Session) onPageLoaded() {
@@ -458,7 +605,7 @@ func (s *Session) onPageLoaded() {
 			s.mu.Unlock()
 		}
 	}
-	_, _ = evalJS(ctx, overlayInjectJS(mode))
+	s.evalOverlay(ctx, overlayInjectJS(mode))
 	s.emitStatus()
 }
 
@@ -561,7 +708,7 @@ func (s *Session) handleInspectNode(backendID cdp.BackendNodeID) {
 		ann.CropB64 = base64.StdEncoding.EncodeToString(crop)
 	}
 	s.recordAnnotation(ann)
-	_, _ = evalJS(ctx, overlayAddPinJS(ann.Selector, ann.Note, len(s.Annotations())))
+	s.evalOverlay(ctx, overlayAddPinJS(ann.Selector, ann.Note, len(s.Annotations())))
 }
 
 func (s *Session) handleAreaScreenshot(vp *page.Viewport) {
@@ -607,7 +754,12 @@ func (s *Session) handleOverlayBinding(payload string) {
 	case "clear":
 		s.mu.Lock()
 		s.annotations = nil
+		ctx := s.tabCtx
+		closed := s.closed
 		s.mu.Unlock()
+		if !closed && ctx != nil {
+			s.evalOverlay(ctx, `window.__nalarupaClearPins && window.__nalarupaClearPins();`)
+		}
 		s.emitStatus()
 	case "note":
 		sel := jsonv.StrOr(jsonv.Get(v, "selector"))
@@ -654,9 +806,14 @@ func captureViewportClip(ctx context.Context, x, y, w, h float64) []byte {
 }
 
 func evalJS(ctx context.Context, expr string) (runtime.EvaluateResult, error) {
+	return evalJSInContext(ctx, 0, expr)
+}
+
+func evalJSInContext(ctx context.Context, ctxID runtime.ExecutionContextID, expr string) (runtime.EvaluateResult, error) {
 	tTrue := true
 	return chromedp.Call(ctx, runtime.Evaluate, runtime.EvaluateParams{
 		Expression:                  expr,
+		ContextID:                   ctxID,
 		ReturnByValue:               &tTrue,
 		AllowUnsafeEvalBlockedByCSP: &tTrue,
 	})
@@ -717,6 +874,13 @@ func overlayInjectJS(initialMode string) string {
 		document.documentElement.appendChild(host);
 
 		const pins = [];
+		window.__nalarupaClearPins = () => {
+			pins.length = 0;
+			pinsLayer.replaceChildren();
+		};
+		clrBtn.addEventListener("click", () => {
+			window.__nalarupaClearPins();
+		});
 		function promote() {
 			try {
 				if (host.matches(":popover-open")) host.hidePopover();
