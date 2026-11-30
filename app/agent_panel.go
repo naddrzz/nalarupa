@@ -151,8 +151,9 @@ type AgentPanelState struct {
 	BrowserCurrentURL  string
 	BrowserLastRefID   string
 
-	PendingContexts  []PendingCanvasContext
-	PendingImages    []PendingImageAttachment
+	PendingContexts    []PendingCanvasContext
+	PendingImages      []PendingImageAttachment
+	PendingBrowserRefs []PendingBrowserRef
 	NextAttachSeq    uint64
 	CanvasAttachOpen bool
 	PickingCanvasCtx bool
@@ -599,6 +600,17 @@ func (a *NalarupaApp) submitAgentPrompt(prompt string, returnFocusToCanvas bool)
 			})
 		}
 		payload["images"] = imgs
+	}
+	if len(a.AgentUI.PendingBrowserRefs) > 0 {
+		refs := make([]string, 0, len(a.AgentUI.PendingBrowserRefs))
+		for _, br := range a.AgentUI.PendingBrowserRefs {
+			if br.ID != "" {
+				refs = append(refs, br.ID)
+			}
+		}
+		if len(refs) > 0 {
+			payload["browser_refs"] = refs
+		}
 	}
 
 	if err := a.Bridge.Call("agent_send", payload, nil); err != nil {

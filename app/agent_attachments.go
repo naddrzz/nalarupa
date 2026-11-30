@@ -81,7 +81,7 @@ func (a *NalarupaApp) activeModelSupportsVision() bool {
 }
 
 func (a *NalarupaApp) hasPendingAttachments() bool {
-	return len(a.AgentUI.PendingContexts) > 0 || len(a.AgentUI.PendingImages) > 0
+	return len(a.AgentUI.PendingContexts) > 0 || len(a.AgentUI.PendingImages) > 0 || len(a.AgentUI.PendingBrowserRefs) > 0
 }
 
 func (a *NalarupaApp) releasePendingImageBitmaps() {
@@ -96,6 +96,7 @@ func (a *NalarupaApp) releasePendingImageBitmaps() {
 
 func (a *NalarupaApp) clearPendingAttachments() {
 	a.AgentUI.PendingContexts = nil
+	a.AgentUI.PendingBrowserRefs = nil
 	a.releasePendingImageBitmaps()
 }
 
@@ -916,12 +917,14 @@ func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 			a.TriggerAttachImagesDialog()
 		}
 
-		browserActive := a.AgentUI.BrowserPopoverOpen || a.AgentUI.BrowserSessionOpen || a.AgentUI.BrowserLastRefID != ""
+		browserActive := a.AgentUI.BrowserPopoverOpen || a.AgentUI.BrowserSessionOpen || len(a.AgentUI.PendingBrowserRefs) > 0
 		browserLbl := "+ Browser"
 		if a.AgentUI.BrowserAnnotating {
 			browserLbl = "Annotating"
 		} else if a.AgentUI.BrowserSessionOpen {
 			browserLbl = "Browser Open"
+		} else if len(a.AgentUI.PendingBrowserRefs) > 0 {
+			browserLbl = fmt.Sprintf("+ Browser (%d)", len(a.AgentUI.PendingBrowserRefs))
 		}
 		browserBtn = ui.ButtonBase(c.Key("attach-browser-btn")).
 			Bind(&a.AgentUI.BrowserBtnHandle).
@@ -1119,6 +1122,48 @@ func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 		})
 		if removeCtxIdx >= 0 {
 			a.removePendingContextAt(removeCtxIdx)
+			a.AgentUI.InputHandle.Focus()
+		}
+	}
+
+	// 4b. Removable web reference chips
+	if len(a.AgentUI.PendingBrowserRefs) > 0 {
+		removeRefIdx := -1
+		ui.Row(c.Key("composer-bref-chips")).FillWidth().Wrap().Gap(4).Transition(ChipTransition(reduced)).Children(func() {
+			for i, bref := range a.AgentUI.PendingBrowserRefs {
+				idx := i
+				item := bref
+				lbl := formatPendingBrowserRefLabel(item)
+				chip := ui.ButtonBase(c.Key("rm-bref-" + item.ID)).
+					Height(22).
+					Padding(0, 7).
+					Radius(11).
+					Row().
+					Gap(4).
+					AlignItems(ui.Center).
+					Label("Remove web reference " + lbl).
+					Tooltip("Click to remove web reference " + lbl).
+					Cursor(ui.CursorPointer).
+					Transition(ColorHoverTransition(reduced))
+				pressed := chip.Pressed()
+				if chip.Hovered() {
+					chip.Background(C.Raised).Border(1, C.Accent)
+				} else {
+					chip.Background(C.AccentSoft).Border(1, C.Accent)
+				}
+				ApplyPressScale(chip, pressed, false, reduced)
+				chip.Children(func() {
+					ui.Icon(c, IconSVG("globe")).FontSize(10).TextColor(C.Accent).Shrink(0)
+					ui.Text(c, lbl).FontSize(10.5).FontWeight(500).TextColor(C.Accent).MaxLines(1)
+					ui.Icon(c, IconSVG("x")).FontSize(10).TextColor(C.Accent).Shrink(0)
+				})
+				if chip.Clicked() {
+					removeRefIdx = idx
+				}
+			}
+		})
+		if removeRefIdx >= 0 {
+			a.removePendingBrowserRefAt(removeRefIdx)
 			a.AgentUI.InputHandle.Focus()
 		}
 	}

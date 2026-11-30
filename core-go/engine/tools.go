@@ -263,6 +263,11 @@ func (e *Engine) EditorState() string {
 		r := func(v float64) string { return RustF64(math.Round(v)) }
 		fmt.Fprintf(&s, "- Canvas content bounds: x %s y %s w %s h %s\n", r(b.X), r(b.Y), r(b.W), r(b.H))
 	}
+	if e.Hooks.BrowserRefsSummary != nil {
+		if refs := strings.TrimSpace(e.Hooks.BrowserRefsSummary()); refs != "" {
+			fmt.Fprintf(&s, "- Web references: %s\n", refs)
+		}
+	}
 	s.WriteString("\nCall `read_guide` (no arguments) before your first `execute`; it explains the .pen schema and the execute API.\n")
 	return s.String()
 }
@@ -1041,11 +1046,11 @@ const toolSpecs = `[
 {"name": "fetch_webpage", "description": "Fetch a public webpage in an isolated headless browser, returning a compact overview and opaque reference_id handle (never retries blocked CAPTCHAs).",
  "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "viewport": {"type": "string", "enum": ["desktop", "tablet", "mobile"]}, "dark_mode": {"type": "boolean"}, "timeout_ms": {"type": "integer"}}, "required": ["url"]}},
 {"name": "get_reference_tokens", "description": "Return W3C DTCG 2025.10 design tokens, typography roles, and WCAG 2.2 AA normalized color pairs for a fetched reference_id.",
- "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "include_raw_css": {"type": "boolean"}}, "required": ["reference_id"]}},
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string", "description": "Opaque reference_id from fetch_webpage (optional; defaults to the latest fetched reference)."}, "include_raw_css": {"type": "boolean"}}}},
 {"name": "get_reference_layout", "description": "Return pruned, IPI-quarantined structural layout YAML for a fetched reference_id (optionally filtered to a section).",
- "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "section": {"type": "string"}, "max_depth": {"type": "integer"}}, "required": ["reference_id"]}},
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string", "description": "Opaque reference_id from fetch_webpage (optional; defaults to the latest fetched reference)."}, "section": {"type": "string"}, "max_depth": {"type": "integer"}}}},
 {"name": "get_reference_screenshot", "description": "Return a clean sectioned PNG screenshot for a fetched reference_id.",
- "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "section_index": {"type": "integer"}, "region": {"type": "string"}}, "required": ["reference_id"]}},
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string", "description": "Opaque reference_id from fetch_webpage (optional; defaults to the latest fetched reference)."}, "section_index": {"type": "integer"}, "region": {"type": "string"}}}},
 {"name": "browser_open", "description": "Open an interactive headful browser window for direct visual annotation and region selection.",
  "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "mode": {"type": "string", "enum": ["inspect", "area", "off"]}}, "required": ["url"]}},
 {"name": "browser_annotate", "description": "Switch annotation inspect mode or pin a CSS selector note on the live browser window.",

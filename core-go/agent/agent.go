@@ -78,6 +78,7 @@ func Attach(e *engine.Engine) {
 		}
 		e.Hooks.NoteFlagged = func(agent string, before *jsonv.Object) { NoteFlagged(e, agent, before) }
 		e.Hooks.SaveChat = func() error { return saveChat(e) }
+		e.Hooks.BrowserRefsSummary = func() string { return browserRefsSummary(e) }
 	})
 	e.SetAsyncToolHook(func(name string, args jsonv.Value) (engine.ToolOut, bool) {
 		return callBrowserTool(e, name, args)

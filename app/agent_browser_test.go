@@ -79,6 +79,9 @@ func TestAgentBrowserPollEventsAndAnnotationAttachment(t *testing.T) {
 	if a.AgentUI.BrowserLastRefID != "ref_ab12" {
 		t.Fatalf("expected BrowserLastRefID=ref_ab12, got %q", a.AgentUI.BrowserLastRefID)
 	}
+	if len(a.AgentUI.PendingBrowserRefs) != 1 || a.AgentUI.PendingBrowserRefs[0].ID != "ref_ab12" || !a.hasPendingAttachments() {
+		t.Fatalf("expected PendingBrowserRefs to contain ref_ab12 and count as pending attachment, got %+v", a.AgentUI.PendingBrowserRefs)
+	}
 	if len(a.AgentUI.PendingImages) != 1 {
 		t.Fatalf("expected 1 attached image from browser_annotation, got %d", len(a.AgentUI.PendingImages))
 	}
@@ -116,10 +119,11 @@ func TestAgentBrowserPopoverAccessibilityAudit(t *testing.T) {
 	}
 	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover closed session)")
 
-	// Verify active session controls inside popover also satisfy accessibility naming.
+	// Verify active session controls inside popover and web reference chips satisfy accessibility naming.
 	a.AgentUI.BrowserSessionOpen = true
 	a.AgentUI.BrowserAnnotating = true
 	a.AgentUI.BrowserStatusText = "Annotating (inspect): click elements in browser"
+	a.addPendingBrowserRef(PendingBrowserRef{ID: "ref_ui99", URL: "https://example.com"})
 	tt.Frame()
-	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover active session)")
+	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover active session + ref chip)")
 }

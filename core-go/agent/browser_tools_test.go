@@ -137,6 +137,23 @@ func TestBrowserToolsRunOffLockAndServeSlices(t *testing.T) {
 	}
 
 	// Unlocked commands work and Shutdown cleans up manager entry.
+	emptyObj, _ := jsonv.Parse([]byte(`{}`))
+	if tokLatest := e.CallTool("get_reference_tokens", emptyObj); tokLatest.Error || !strings.Contains(tokLatest.Text, "ref_demo1") {
+		t.Fatalf("expected omitted reference_id to fall back to latest ref_demo1, got %+v", tokLatest)
+	}
+	if layLatest := e.CallTool("get_reference_layout", emptyObj); layLatest.Error || !strings.Contains(layLatest.Text, "Design Fast") {
+		t.Fatalf("expected omitted reference_id layout fallback to latest ref_demo1, got %+v", layLatest)
+	}
+	if shotLatest := e.CallTool("get_reference_screenshot", emptyObj); shotLatest.Error || len(shotLatest.Images) != 1 {
+		t.Fatalf("expected omitted reference_id screenshot fallback to latest ref_demo1, got %+v", shotLatest)
+	}
+	if stateOut := e.CallTool("get_editor_state", nil); stateOut.Error || !strings.Contains(stateOut.Text, "ref_demo1") || !strings.Contains(stateOut.Text, "- Web references:") {
+		t.Fatalf("expected get_editor_state to expose active web reference IDs without deadlock, got %+v", stateOut)
+	}
+	if attached := formatAttachedBrowserRefs(e, []string{"ref_demo1"}); !strings.Contains(attached, "[Attached web reference ref_demo1]") {
+		t.Fatalf("expected formatAttachedBrowserRefs to build attached reference block, got %q", attached)
+	}
+
 	stReq, _ := jsonv.Parse([]byte(`{"cmd":"browser_status"}`))
 	stVal, err := e.Dispatch(stReq)
 	if err != nil || jsonv.IsTrue(jsonv.Get(stVal, "open")) {
@@ -150,5 +167,8 @@ func TestBrowserToolsRunOffLockAndServeSlices(t *testing.T) {
 	browserMgrMu.Unlock()
 	if stillPresent {
 		t.Fatal("expected Shutdown to remove Engine from browserMgrs")
+	}
+	if noRef := e.CallTool("get_reference_screenshot", emptyObj); !noRef.Error || !strings.Contains(noRef.Text, "no webpage reference fetched yet") {
+		t.Fatalf("expected helpful error when calling slice tool with no fetched refs, got %+v", noRef)
 	}
 }

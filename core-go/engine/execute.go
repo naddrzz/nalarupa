@@ -34,6 +34,9 @@ type AgentHooks struct {
 	// ExportAllowed is the path rule of a script's Export (agent.rs `path_allowed` for "Write" inside the export
 	// folder); nil is export.WritePolicy.
 	ExportAllowed export.PathPolicy
+	// BrowserRefsSummary returns a non-blocking one-line summary of cached browser reference IDs/URLs.
+	// Called under e.Lock() by editorState(), so implementations must NEVER acquire e.Lock().
+	BrowserRefsSummary func() string
 }
 
 // executeCall is one `execute` call between beginExecute and endExecute.

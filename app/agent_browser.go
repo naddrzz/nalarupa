@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -227,9 +228,54 @@ func (a *NalarupaApp) onBrowserStatusEvent(ev map[string]any) {
 	}
 }
 
+// PendingBrowserRef is a fetched webpage reference staged as context for the next agent prompt.
+type PendingBrowserRef struct {
+	ID    string
+	URL   string
+	Title string
+}
+
+func (a *NalarupaApp) addPendingBrowserRef(ref PendingBrowserRef) {
+	if ref.ID == "" {
+		return
+	}
+	filtered := a.AgentUI.PendingBrowserRefs[:0]
+	for _, existing := range a.AgentUI.PendingBrowserRefs {
+		if existing.ID != ref.ID {
+			filtered = append(filtered, existing)
+		}
+	}
+	a.AgentUI.PendingBrowserRefs = append(filtered, ref)
+	if len(a.AgentUI.PendingBrowserRefs) > 4 {
+		a.AgentUI.PendingBrowserRefs = a.AgentUI.PendingBrowserRefs[len(a.AgentUI.PendingBrowserRefs)-4:]
+	}
+}
+
+func (a *NalarupaApp) removePendingBrowserRefAt(idx int) {
+	if idx < 0 || idx >= len(a.AgentUI.PendingBrowserRefs) {
+		return
+	}
+	a.AgentUI.PendingBrowserRefs = append(a.AgentUI.PendingBrowserRefs[:idx], a.AgentUI.PendingBrowserRefs[idx+1:]...)
+}
+
+func formatPendingBrowserRefLabel(ref PendingBrowserRef) string {
+	host := ""
+	if u, err := url.Parse(strings.TrimSpace(ref.URL)); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	if host != "" {
+		if len(host) > 22 {
+			host = host[:22] + "…"
+		}
+		return fmt.Sprintf("%s (%s)", host, ref.ID)
+	}
+	return ref.ID
+}
+
 func (a *NalarupaApp) onBrowserReferenceReadyEvent(ev map[string]any) {
 	refID, _ := ev["reference_id"].(string)
 	urlStr, _ := ev["url"].(string)
+	title, _ := ev["title"].(string)
 	blocked, _ := ev["blocked"].(bool)
 	reason, _ := ev["block_reason"].(string)
 	sections := intVal(ev["sections"])
@@ -250,8 +296,9 @@ func (a *NalarupaApp) onBrowserReferenceReadyEvent(ev map[string]any) {
 		a.ShowToast(msg, true)
 		return
 	}
+	a.addPendingBrowserRef(PendingBrowserRef{ID: refID, URL: urlStr, Title: title})
 	a.AgentUI.BrowserStatusText = fmt.Sprintf("Ready: %s (%d sections)", refID, sections)
-	a.ShowToast("Web reference ready: "+refID, false)
+	a.ShowToast("Web reference attached: "+refID, false)
 }
 
 func (a *NalarupaApp) onBrowserAnnotationEvent(ev map[string]any) {

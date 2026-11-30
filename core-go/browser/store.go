@@ -106,6 +106,34 @@ func (m *Manager) Get(refID string) (*ReferenceBundle, error) {
 	return b, nil
 }
 
+// Latest returns the most recently fetched ReferenceBundle, or an error if none exist.
+func (m *Manager) Latest() (*ReferenceBundle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.refOrder) == 0 {
+		return nil, errors.New("no webpage reference fetched yet (call fetch_webpage or click + Browser -> Fetch Ref first)")
+	}
+	id := m.refOrder[len(m.refOrder)-1]
+	b, ok := m.refs[id]
+	if !ok {
+		return nil, errors.New("no webpage reference fetched yet (call fetch_webpage or click + Browser -> Fetch Ref first)")
+	}
+	return b, nil
+}
+
+// List returns cached ReferenceBundles ordered newest-first.
+func (m *Manager) List() []*ReferenceBundle {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*ReferenceBundle, 0, len(m.refOrder))
+	for i := len(m.refOrder) - 1; i >= 0; i-- {
+		if b, ok := m.refs[m.refOrder[i]]; ok && b != nil {
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // Open launches or navigates the interactive Chrome/Edge window and optionally activates annotation mode.
 func (m *Manager) Open(ctx context.Context, targetURL string, annotate bool) (SessionStatus, error) {
 	m.mu.Lock()
