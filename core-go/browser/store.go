@@ -15,7 +15,8 @@ type Manager struct {
 	mu           sync.Mutex
 	dataDir      string
 	refs         map[string]*ReferenceBundle
-	refOrder     []string
+	refOrder     []string // LRU access order (head = oldest accessed, tail = most recently accessed)
+	fetchOrder   []string // Fetch recency order (head = oldest fetched, tail = most recently fetched)
 	session      *Session
 	closeGen     uint64
 	allowLoop    bool
@@ -67,7 +68,7 @@ func (m *Manager) Fetch(ctx context.Context, opts FetchOptions) (*ReferenceBundl
 	return b, nil
 }
 
-// Put stores b in the bounded LRU reference store.
+// Put stores b in the bounded LRU reference store and updates fetch recency.
 func (m *Manager) Put(b *ReferenceBundle) {
 	if b == nil || b.ID == "" {
 		return
@@ -76,16 +77,36 @@ func (m *Manager) Put(b *ReferenceBundle) {
 	defer m.mu.Unlock()
 	if _, exists := m.refs[b.ID]; !exists {
 		m.refOrder = append(m.refOrder, b.ID)
+	} else {
+		for i, oid := range m.refOrder {
+			if oid == b.ID {
+				m.refOrder = append(append(m.refOrder[:i], m.refOrder[i+1:]...), b.ID)
+				break
+			}
+		}
 	}
+	for i, fid := range m.fetchOrder {
+		if fid == b.ID {
+			m.fetchOrder = append(m.fetchOrder[:i], m.fetchOrder[i+1:]...)
+			break
+		}
+	}
+	m.fetchOrder = append(m.fetchOrder, b.ID)
 	m.refs[b.ID] = b
 	for len(m.refOrder) > maxCachedReferences {
 		evict := m.refOrder[0]
 		m.refOrder = m.refOrder[1:]
 		delete(m.refs, evict)
+		for i, fid := range m.fetchOrder {
+			if fid == evict {
+				m.fetchOrder = append(m.fetchOrder[:i], m.fetchOrder[i+1:]...)
+				break
+			}
+		}
 	}
 }
 
-// Get retrieves a stored ReferenceBundle by opaque reference_id and refreshes LRU recency.
+// Get retrieves a stored ReferenceBundle by opaque reference_id and refreshes LRU eviction recency without changing Latest().
 func (m *Manager) Get(refID string) (*ReferenceBundle, error) {
 	id := strings.TrimSpace(refID)
 	if id == "" {
@@ -104,6 +125,31 @@ func (m *Manager) Get(refID string) (*ReferenceBundle, error) {
 		}
 	}
 	return b, nil
+}
+
+// Latest returns the most recently fetched ReferenceBundle, or an error if none exist.
+func (m *Manager) Latest() (*ReferenceBundle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.fetchOrder) - 1; i >= 0; i-- {
+		if b, ok := m.refs[m.fetchOrder[i]]; ok && b != nil {
+			return b, nil
+		}
+	}
+	return nil, errors.New("no webpage reference fetched yet (call fetch_webpage or click + Browser -> Fetch Ref first)")
+}
+
+// List returns cached ReferenceBundles ordered most-recently-fetched first.
+func (m *Manager) List() []*ReferenceBundle {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*ReferenceBundle, 0, len(m.fetchOrder))
+	for i := len(m.fetchOrder) - 1; i >= 0; i-- {
+		if b, ok := m.refs[m.fetchOrder[i]]; ok && b != nil {
+			out = append(out, b)
+		}
+	}
+	return out
 }
 
 // Open launches or navigates the interactive Chrome/Edge window and optionally activates annotation mode.

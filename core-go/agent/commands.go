@@ -59,7 +59,25 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return done(SendWithAttachments(e, jsonv.StrOr(jsonv.Get(req, "text")), contexts, images,
+		text := jsonv.StrOr(jsonv.Get(req, "text"))
+		var refIDs []string
+		for _, item := range jsonv.Items(jsonv.Get(req, "browser_refs")) {
+			if id := strings.TrimSpace(jsonv.StrOr(item)); id != "" {
+				refIDs = append(refIDs, id)
+			}
+		}
+		webCtx, err := formatAttachedBrowserRefs(e, refIDs)
+		if err != nil {
+			return nil, err
+		}
+		if webCtx != "" {
+			if strings.TrimSpace(text) != "" {
+				text = text + "\n\n" + webCtx
+			} else {
+				text = "Please inspect the attached web reference(s) and help me design accordingly.\n\n" + webCtx
+			}
+		}
+		return done(SendWithAttachments(e, text, contexts, images,
 			u64Or(req, "parallel", 1), orDefault(req, "mode", "split"),
 			u64Or(req, "designs", 1), orDefault(req, "iterate", "layout")))
 	})

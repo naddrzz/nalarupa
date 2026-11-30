@@ -179,6 +179,21 @@ func TestWindowsProcessJobLifecycle(t *testing.T) {
 	}
 }
 
+func TestManagerLatestPreservesFetchOrderAcrossLRUGets(t *testing.T) {
+	mgr := NewManager("", nil, nil)
+	mgr.Put(&ReferenceBundle{ID: "ref_A", FinalURL: "https://a.example.com"})
+	mgr.Put(&ReferenceBundle{ID: "ref_B", FinalURL: "https://b.example.com"})
+
+	gotA, err := mgr.Get("ref_A")
+	if err != nil || gotA.ID != "ref_A" {
+		t.Fatalf("Get(ref_A) = %+v, err=%v", gotA, err)
+	}
+	latest, err := mgr.Latest()
+	if err != nil || latest.ID != "ref_B" {
+		t.Fatalf("expected Latest() to remain ref_B after reading older ref_A, got %+v err=%v", latest, err)
+	}
+}
+
 func TestHeadlessFetchWebpageLocalServer(t *testing.T) {
 	if FindBrowserExecutable() == "" {
 		t.Skip("no Chrome or Edge installed on test machine")

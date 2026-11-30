@@ -8,9 +8,12 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func utf8Valid(s string) bool { return utf8.ValidString(s) }
 
 func TestAgentBrowserFriendlyToolLabels(t *testing.T) {
 	tools := []string{
@@ -79,11 +82,18 @@ func TestAgentBrowserPollEventsAndAnnotationAttachment(t *testing.T) {
 	if a.AgentUI.BrowserLastRefID != "ref_ab12" {
 		t.Fatalf("expected BrowserLastRefID=ref_ab12, got %q", a.AgentUI.BrowserLastRefID)
 	}
+	if len(a.AgentUI.PendingBrowserRefs) != 1 || a.AgentUI.PendingBrowserRefs[0].ID != "ref_ab12" || !a.hasPendingAttachments() {
+		t.Fatalf("expected PendingBrowserRefs to contain ref_ab12 and count as pending attachment, got %+v", a.AgentUI.PendingBrowserRefs)
+	}
 	if len(a.AgentUI.PendingImages) != 1 {
 		t.Fatalf("expected 1 attached image from browser_annotation, got %d", len(a.AgentUI.PendingImages))
 	}
 	if !strings.Contains(a.AgentUI.Draft, ".hero-cta") || !strings.Contains(a.AgentUI.Draft, "Primary CTA styling") {
 		t.Fatalf("expected annotation selector & note appended to composer Draft, got %q", a.AgentUI.Draft)
+	}
+	lbl := formatPendingBrowserRefLabel(PendingBrowserRef{ID: "ref_utf8", URL: "https://пример-домен-очень-длинный.example.com"})
+	if !strings.Contains(lbl, "… (ref_utf8)") || !utf8Valid(lbl) {
+		t.Fatalf("expected rune-safe UTF-8 label truncation, got %q", lbl)
 	}
 
 	// Blocked reference_ready shows guidance status without clearing open state.
@@ -116,10 +126,11 @@ func TestAgentBrowserPopoverAccessibilityAudit(t *testing.T) {
 	}
 	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover closed session)")
 
-	// Verify active session controls inside popover also satisfy accessibility naming.
+	// Verify active session controls inside popover and web reference chips satisfy accessibility naming.
 	a.AgentUI.BrowserSessionOpen = true
 	a.AgentUI.BrowserAnnotating = true
 	a.AgentUI.BrowserStatusText = "Annotating (inspect): click elements in browser"
+	a.addPendingBrowserRef(PendingBrowserRef{ID: "ref_ui99", URL: "https://example.com"})
 	tt.Frame()
-	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover active session)")
+	assertAllInteractiveControlsNamed(t, tt, "Editor (Browser popover active session + ref chip)")
 }

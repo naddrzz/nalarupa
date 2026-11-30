@@ -200,9 +200,17 @@ func toolFetchWebpage(e *engine.Engine, args jsonv.Value) engine.ToolOut {
 	return engine.ToolOut{Text: b.Overview}
 }
 
-func toolGetReferenceTokens(e *engine.Engine, args jsonv.Value) engine.ToolOut {
+func resolveReference(e *engine.Engine, args jsonv.Value) (*browser.ReferenceBundle, error) {
+	mgr := browserManager(e)
 	refID := firstStrArg(args, "reference_id", "ref_id")
-	b, err := browserManager(e).Get(refID)
+	if refID == "" {
+		return mgr.Latest()
+	}
+	return mgr.Get(refID)
+}
+
+func toolGetReferenceTokens(e *engine.Engine, args jsonv.Value) engine.ToolOut {
+	b, err := resolveReference(e, args)
 	if err != nil {
 		return engine.ToolOut{Text: err.Error(), Error: true}
 	}
@@ -229,8 +237,7 @@ func toolGetReferenceTokens(e *engine.Engine, args jsonv.Value) engine.ToolOut {
 }
 
 func toolGetReferenceLayout(e *engine.Engine, args jsonv.Value) engine.ToolOut {
-	refID := firstStrArg(args, "reference_id", "ref_id")
-	b, err := browserManager(e).Get(refID)
+	b, err := resolveReference(e, args)
 	if err != nil {
 		return engine.ToolOut{Text: err.Error(), Error: true}
 	}
@@ -252,8 +259,7 @@ func toolGetReferenceLayout(e *engine.Engine, args jsonv.Value) engine.ToolOut {
 }
 
 func toolGetReferenceScreenshot(e *engine.Engine, args jsonv.Value) engine.ToolOut {
-	refID := firstStrArg(args, "reference_id", "ref_id")
-	b, err := browserManager(e).Get(refID)
+	b, err := resolveReference(e, args)
 	if err != nil {
 		return engine.ToolOut{Text: err.Error(), Error: true}
 	}
@@ -392,4 +398,55 @@ func jsonToolOut(v any, isErr bool) engine.ToolOut {
 		return engine.ToolOut{Text: fmt.Sprintf("marshal result: %v", err), Error: true}
 	}
 	return engine.ToolOut{Text: string(b), Error: isErr}
+}
+
+// browserRefsSummary returns a compact list of cached reference IDs and URLs without taking e.Lock().
+func browserRefsSummary(e *engine.Engine) string {
+	if e == nil {
+		return ""
+	}
+	browserMgrMu.Lock()
+	mgr := browserMgrs[e]
+	browserMgrMu.Unlock()
+	if mgr == nil {
+		return ""
+	}
+	list := mgr.List()
+	if len(list) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, min(len(list), 5))
+	for _, b := range list[:min(len(list), 5)] {
+		parts = append(parts, fmt.Sprintf("`%s` (%s)", b.ID, b.FinalURL))
+	}
+	if len(list) > 5 {
+		parts = append(parts, fmt.Sprintf("... +%d more", len(list)-5))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func formatAttachedBrowserRefs(e *engine.Engine, refIDs []string) (string, error) {
+	if e == nil || len(refIDs) == 0 {
+		return "", nil
+	}
+	mgr := browserManager(e)
+	seen := map[string]bool{}
+	var blocks []string
+	for _, raw := range refIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		b, err := mgr.Get(id)
+		if err != nil || b == nil {
+			return "", fmt.Errorf("Attached web reference %s is no longer available (fetch it again via + Browser -> Fetch Ref or remove its chip).", id)
+		}
+		ov := strings.TrimSpace(b.Overview)
+		if ov == "" {
+			ov = browser.BuildOverview(b)
+		}
+		blocks = append(blocks, fmt.Sprintf("[Attached web reference %s]\n%s", b.ID, ov))
+	}
+	return strings.Join(blocks, "\n\n"), nil
 }
