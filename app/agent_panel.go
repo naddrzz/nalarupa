@@ -140,6 +140,16 @@ type AgentPanelState struct {
 	EffortBtnHandle  ui.Handle
 	SkillsBtnHandle  ui.Handle
 	CanvasAttachBtn  ui.Handle
+	BrowserBtnHandle ui.Handle
+
+	BrowserPopoverOpen bool
+	BrowserURLInput    string
+	BrowserSessionOpen bool
+	BrowserAnnotating  bool
+	BrowserStatusText  string
+	BrowserBusy        bool
+	BrowserCurrentURL  string
+	BrowserLastRefID   string
 
 	PendingContexts  []PendingCanvasContext
 	PendingImages    []PendingImageAttachment
@@ -2468,6 +2478,41 @@ func friendlyToolLabel(name string, running bool) string {
 			return "Scoring screen visuals"
 		}
 		return "TypeSafe visual score"
+	case "fetch_webpage":
+		if running {
+			return "Fetching webpage reference"
+		}
+		return "Fetched webpage reference"
+	case "get_reference_tokens":
+		if running {
+			return "Reading reference tokens"
+		}
+		return "Read reference tokens"
+	case "get_reference_layout":
+		if running {
+			return "Reading reference layout"
+		}
+		return "Read reference layout"
+	case "get_reference_screenshot":
+		if running {
+			return "Viewing reference screenshot"
+		}
+		return "Viewed reference screenshot"
+	case "browser_open":
+		if running {
+			return "Opening browser window"
+		}
+		return "Opened browser window"
+	case "browser_annotate":
+		if running {
+			return "Updating browser annotation"
+		}
+		return "Updated browser annotation"
+	case "browser_capture_selection":
+		if running {
+			return "Capturing browser selection"
+		}
+		return "Captured browser selection"
 	default:
 		return clean
 	}

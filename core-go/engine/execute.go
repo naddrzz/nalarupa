@@ -102,6 +102,11 @@ func (e *Engine) endExecute(c executeCall) {
 // answer afterwards.
 func (e *Engine) CallTool(name string, args jsonv.Value) ToolOut {
 	if name != "execute" {
+		if p := e.asyncTool.Load(); p != nil && *p != nil {
+			if out, handled := (*p)(name, args); handled {
+				return out
+			}
+		}
 		e.Lock()
 		defer e.Unlock()
 		return e.Tool(name, args)

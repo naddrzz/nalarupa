@@ -309,6 +309,12 @@ func (a *NalarupaApp) ApplyPollResult(res PollResult, nowMS float64) {
 			a.onModelsFetched(ev)
 		case "typesafe_models":
 			a.onTypeSafeModelsFetched(ev)
+		case "browser_status":
+			a.onBrowserStatusEvent(ev)
+		case "browser_reference_ready":
+			a.onBrowserReferenceReadyEvent(ev)
+		case "browser_annotation":
+			a.onBrowserAnnotationEvent(ev)
 		}
 	}
 	a.Store.ViewCenter = Pt{

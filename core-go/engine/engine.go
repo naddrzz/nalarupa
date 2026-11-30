@@ -125,7 +125,8 @@ type Engine struct {
 	// Inflight holds the pending image urls whose download is still running; opening a file keeps them.
 	Inflight map[string]bool
 	// Hooks are the built-in agent's parts of an `execute` call (phase 9); the zero value is inert.
-	Hooks AgentHooks
+	Hooks     AgentHooks
+	asyncTool atomic.Pointer[func(name string, args jsonv.Value) (ToolOut, bool)]
 	// ImageBase is where `Generate("ai")` and `Generate("stock")` download their placeholder photos from (tests
 	// point it at a local server); the client is Assets.Client.
 	ImageBase string
@@ -154,6 +155,18 @@ type Engine struct {
 	pendingReleaseID []string
 	pendingHoldID    []string
 	currentExecAgent string
+}
+
+// SetAsyncToolHook registers a lock-free async tool handler checked by CallTool before acquiring e.Lock().
+func (e *Engine) SetAsyncToolHook(fn func(name string, args jsonv.Value) (ToolOut, bool)) {
+	if e == nil {
+		return
+	}
+	if fn == nil {
+		e.asyncTool.Store(nil)
+		return
+	}
+	e.asyncTool.Store(&fn)
 }
 
 // HasSlidesFast reports the last synced/updated slide state atomically without acquiring the engine lock.

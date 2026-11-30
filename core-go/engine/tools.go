@@ -1037,5 +1037,19 @@ const toolSpecs = `[
     "edits": {"type": "array", "items": {"type": "object", "properties": {"find": {"type": "string"}, "replace": {"type": "string"}, "all": {"type": "boolean"}}, "required": ["find", "replace"]}}
  }}},
 {"name": "open_document", "description": "Open a .pen/.nala file in the editor, or create it when it does not exist.",
- "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}
+ "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
+{"name": "fetch_webpage", "description": "Fetch a public webpage in an isolated headless browser, returning a compact overview and opaque reference_id handle (never retries blocked CAPTCHAs).",
+ "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "viewport": {"type": "string", "enum": ["desktop", "tablet", "mobile"]}, "dark_mode": {"type": "boolean"}, "timeout_ms": {"type": "integer"}}, "required": ["url"]}},
+{"name": "get_reference_tokens", "description": "Return W3C DTCG 2025.10 design tokens, typography roles, and WCAG 2.2 AA normalized color pairs for a fetched reference_id.",
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "include_raw_css": {"type": "boolean"}}, "required": ["reference_id"]}},
+{"name": "get_reference_layout", "description": "Return pruned, IPI-quarantined structural layout YAML for a fetched reference_id (optionally filtered to a section).",
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "section": {"type": "string"}, "max_depth": {"type": "integer"}}, "required": ["reference_id"]}},
+{"name": "get_reference_screenshot", "description": "Return a clean sectioned PNG screenshot for a fetched reference_id.",
+ "inputSchema": {"type": "object", "properties": {"reference_id": {"type": "string"}, "section_index": {"type": "integer"}, "region": {"type": "string"}}, "required": ["reference_id"]}},
+{"name": "browser_open", "description": "Open an interactive headful browser window for direct visual annotation and region selection.",
+ "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "mode": {"type": "string", "enum": ["inspect", "area", "off"]}}, "required": ["url"]}},
+{"name": "browser_annotate", "description": "Switch annotation inspect mode or pin a CSS selector note on the live browser window.",
+ "inputSchema": {"type": "object", "properties": {"mode": {"type": "string", "enum": ["inspect", "area", "off"]}, "selector": {"type": "string"}, "note": {"type": "string"}}}},
+{"name": "browser_capture_selection", "description": "Capture the latest user annotation or a specific CSS selector crop PNG + computed styles from the live browser window.",
+ "inputSchema": {"type": "object", "properties": {"annotation_id": {"type": "string"}, "selector": {"type": "string"}, "include_styles": {"type": "boolean"}}}}
 ]`

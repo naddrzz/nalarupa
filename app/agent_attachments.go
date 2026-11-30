@@ -837,8 +837,8 @@ func attachShortcutHint() string {
 func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 	reduced := EffectiveReducedMotion(c)
 
-	// 1. Compact attachment trigger strip (+ Canvas popover, + Image button, shortcut/count hint)
-	var canvasBtn ui.Element
+	// 1. Compact attachment trigger strip (+ Canvas popover, + Image button, + Browser popover, shortcut/count hint)
+	var canvasBtn, browserBtn ui.Element
 	ui.Row(c.Key("composer-attach-bar")).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 		canvasBtnLbl := "+ Canvas"
 		if a.AgentUI.PickingCanvasCtx {
@@ -916,6 +916,44 @@ func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 			a.TriggerAttachImagesDialog()
 		}
 
+		browserActive := a.AgentUI.BrowserPopoverOpen || a.AgentUI.BrowserSessionOpen || a.AgentUI.BrowserLastRefID != ""
+		browserLbl := "+ Browser"
+		if a.AgentUI.BrowserAnnotating {
+			browserLbl = "Annotating"
+		} else if a.AgentUI.BrowserSessionOpen {
+			browserLbl = "Browser Open"
+		}
+		browserBtn = ui.ButtonBase(c.Key("attach-browser-btn")).
+			Bind(&a.AgentUI.BrowserBtnHandle).
+			Height(22).
+			Padding(0, 7).
+			Radius(6).
+			Row().
+			Gap(4).
+			AlignItems(ui.Center).
+			Shrink(0).
+			Label("Attach browser reference or annotate webpage").
+			Tooltip("Fetch a webpage reference or open an interactive browser window to annotate").
+			Cursor(ui.CursorPointer)
+		if browserActive {
+			browserBtn.Background(C.AccentSoft).Border(1, C.Accent)
+		} else if browserBtn.Hovered() {
+			browserBtn.Background(C.Raised).Border(1, C.Border)
+		} else {
+			browserBtn.Background(C.Panel2).Border(1, C.Border)
+		}
+		browserBtn.Children(func() {
+			col := C.Muted
+			if browserActive {
+				col = C.Accent
+			}
+			ui.Icon(c, IconSVG("globe")).FontSize(11).TextColor(col).Shrink(0)
+			ui.Text(c, browserLbl).FontSize(10.5).FontWeight(500).TextColor(col).MaxLines(1)
+		})
+		if browserBtn.Clicked() {
+			a.AgentUI.BrowserPopoverOpen = !a.AgentUI.BrowserPopoverOpen
+		}
+
 		ui.Spacer(c)
 		if a.attachLoading() {
 			ui.Text(c, "Loading…").FontSize(10).TextColor(C.Ghost).MaxLines(1)
@@ -988,6 +1026,10 @@ func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 		if cp.Dismissed() {
 			a.AgentUI.CanvasAttachBtn.Focus()
 		}
+	}
+
+	if browserBtn.Valid() {
+		a.viewBrowserRefPopover(c, browserBtn)
 	}
 
 	// 2. Pick-from-canvas active banner
