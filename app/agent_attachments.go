@@ -1219,7 +1219,7 @@ func (a *NalarupaApp) viewComposerAttachments(c *ui.Context, dragOver bool) {
 	}
 
 	// 6. Non-blocking warning when active BYOK provider has vision: false
-	if !a.activeModelSupportsVision() && a.hasPendingAttachments() {
+	if !a.activeModelSupportsVision() && (len(a.AgentUI.PendingContexts) > 0 || len(a.AgentUI.PendingImages) > 0) {
 		warnText := "Active provider has Vision off — canvas context will be sent as text/JSON only."
 		if len(a.AgentUI.PendingImages) > 0 {
 			warnText = "Active provider has Vision off — attached images will not be seen by the model."

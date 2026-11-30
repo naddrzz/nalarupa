@@ -425,9 +425,9 @@ func browserRefsSummary(e *engine.Engine) string {
 	return strings.Join(parts, ", ")
 }
 
-func formatAttachedBrowserRefs(e *engine.Engine, refIDs []string) string {
+func formatAttachedBrowserRefs(e *engine.Engine, refIDs []string) (string, error) {
 	if e == nil || len(refIDs) == 0 {
-		return ""
+		return "", nil
 	}
 	mgr := browserManager(e)
 	seen := map[string]bool{}
@@ -440,7 +440,7 @@ func formatAttachedBrowserRefs(e *engine.Engine, refIDs []string) string {
 		seen[id] = true
 		b, err := mgr.Get(id)
 		if err != nil || b == nil {
-			continue
+			return "", fmt.Errorf("Attached web reference %s is no longer available (fetch it again via + Browser -> Fetch Ref or remove its chip).", id)
 		}
 		ov := strings.TrimSpace(b.Overview)
 		if ov == "" {
@@ -448,5 +448,5 @@ func formatAttachedBrowserRefs(e *engine.Engine, refIDs []string) string {
 		}
 		blocks = append(blocks, fmt.Sprintf("[Attached web reference %s]\n%s", b.ID, ov))
 	}
-	return strings.Join(blocks, "\n\n")
+	return strings.Join(blocks, "\n\n"), nil
 }

@@ -8,9 +8,12 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func utf8Valid(s string) bool { return utf8.ValidString(s) }
 
 func TestAgentBrowserFriendlyToolLabels(t *testing.T) {
 	tools := []string{
@@ -87,6 +90,10 @@ func TestAgentBrowserPollEventsAndAnnotationAttachment(t *testing.T) {
 	}
 	if !strings.Contains(a.AgentUI.Draft, ".hero-cta") || !strings.Contains(a.AgentUI.Draft, "Primary CTA styling") {
 		t.Fatalf("expected annotation selector & note appended to composer Draft, got %q", a.AgentUI.Draft)
+	}
+	lbl := formatPendingBrowserRefLabel(PendingBrowserRef{ID: "ref_utf8", URL: "https://пример-домен-очень-длинный.example.com"})
+	if !strings.Contains(lbl, "… (ref_utf8)") || !utf8Valid(lbl) {
+		t.Fatalf("expected rune-safe UTF-8 label truncation, got %q", lbl)
 	}
 
 	// Blocked reference_ready shows guidance status without clearing open state.

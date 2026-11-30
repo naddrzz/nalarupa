@@ -150,8 +150,11 @@ func TestBrowserToolsRunOffLockAndServeSlices(t *testing.T) {
 	if stateOut := e.CallTool("get_editor_state", nil); stateOut.Error || !strings.Contains(stateOut.Text, "ref_demo1") || !strings.Contains(stateOut.Text, "- Web references:") {
 		t.Fatalf("expected get_editor_state to expose active web reference IDs without deadlock, got %+v", stateOut)
 	}
-	if attached := formatAttachedBrowserRefs(e, []string{"ref_demo1"}); !strings.Contains(attached, "[Attached web reference ref_demo1]") {
-		t.Fatalf("expected formatAttachedBrowserRefs to build attached reference block, got %q", attached)
+	if attached, err := formatAttachedBrowserRefs(e, []string{"ref_demo1"}); err != nil || !strings.Contains(attached, "[Attached web reference ref_demo1]") {
+		t.Fatalf("expected formatAttachedBrowserRefs to build attached reference block, got %q err=%v", attached, err)
+	}
+	if _, err := formatAttachedBrowserRefs(e, []string{"ref_missing_id"}); err == nil {
+		t.Fatal("expected formatAttachedBrowserRefs to fail explicitly on missing ref_id instead of silently dropping it")
 	}
 
 	stReq, _ := jsonv.Parse([]byte(`{"cmd":"browser_status"}`))

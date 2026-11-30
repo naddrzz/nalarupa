@@ -66,7 +66,11 @@ func init() {
 				refIDs = append(refIDs, id)
 			}
 		}
-		if webCtx := formatAttachedBrowserRefs(e, refIDs); webCtx != "" {
+		webCtx, err := formatAttachedBrowserRefs(e, refIDs)
+		if err != nil {
+			return nil, err
+		}
+		if webCtx != "" {
 			if strings.TrimSpace(text) != "" {
 				text = text + "\n\n" + webCtx
 			} else {

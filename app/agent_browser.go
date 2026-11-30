@@ -264,8 +264,8 @@ func formatPendingBrowserRefLabel(ref PendingBrowserRef) string {
 		host = u.Host
 	}
 	if host != "" {
-		if len(host) > 22 {
-			host = host[:22] + "…"
+		if r := []rune(host); len(r) > 22 {
+			host = string(r[:22]) + "…"
 		}
 		return fmt.Sprintf("%s (%s)", host, ref.ID)
 	}
