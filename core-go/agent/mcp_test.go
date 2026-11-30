@@ -128,10 +128,10 @@ func TestTheMCPServerSpeaksJSONRPCOverHTTP(t *testing.T) {
 		e.Agent.Parallel = 3
 	})
 	for path, want := range map[string]string{
-		"/mcp":      "get_editor_state,read_guide,get_style,execute,open_document",
-		"/mcp/ag1":  "get_editor_state,read_guide,get_style,execute,open_document,approve",
-		"/mcp/main": "get_editor_state,read_guide,get_style,execute,open_document,spawn_agents,approve",
-		"/mcp/kid":  "read_guide,get_style,execute,open_document,approve",
+		"/mcp":      "get_editor_state,read_guide,get_style,execute,open_document,fetch_webpage,get_reference_tokens,get_reference_layout,get_reference_screenshot,browser_open,browser_annotate,browser_capture_selection",
+		"/mcp/ag1":  "get_editor_state,read_guide,get_style,execute,open_document,fetch_webpage,get_reference_tokens,get_reference_layout,get_reference_screenshot,browser_open,browser_annotate,browser_capture_selection,approve",
+		"/mcp/main": "get_editor_state,read_guide,get_style,execute,open_document,fetch_webpage,get_reference_tokens,get_reference_layout,get_reference_screenshot,browser_open,browser_annotate,browser_capture_selection,spawn_agents,approve",
+		"/mcp/kid":  "read_guide,get_style,execute,open_document,fetch_webpage,get_reference_tokens,get_reference_layout,get_reference_screenshot,browser_open,browser_annotate,browser_capture_selection,approve",
 	} {
 		if got := names(path); got != want {
 			t.Errorf("%s: %s", path, got)

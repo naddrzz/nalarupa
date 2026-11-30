@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/naddrzz/nalarupa/core-go/browser"
 	"github.com/naddrzz/nalarupa/core-go/engine"
 	"github.com/naddrzz/nalarupa/core-go/jsonv"
 	"github.com/naddrzz/nalarupa/core-go/model"
@@ -397,6 +399,40 @@ func init() {
 			})
 		}()
 		return true, nil
+	})
+	engine.HandleUnlocked("browser_status", func(e *engine.Engine, _ jsonv.Value) (jsonv.Value, error) {
+		st := browserManager(e).Status()
+		raw, err := json.Marshal(st)
+		if err != nil {
+			return nil, err
+		}
+		return jsonv.Parse(raw)
+	})
+	engine.HandleUnlocked("browser_close", func(e *engine.Engine, _ jsonv.Value) (jsonv.Value, error) {
+		CloseBrowser(e)
+		emitBrowserStatus(e, browser.SessionStatus{Open: false, Mode: "off"})
+		return true, nil
+	})
+	engine.HandleUnlocked("browser_open", func(e *engine.Engine, req jsonv.Value) (jsonv.Value, error) {
+		out := toolBrowserOpen(e, req)
+		if out.Error {
+			return nil, errors.New(out.Text)
+		}
+		return jsonv.Parse([]byte(out.Text))
+	})
+	engine.HandleUnlocked("browser_annotate", func(e *engine.Engine, req jsonv.Value) (jsonv.Value, error) {
+		out := toolBrowserAnnotate(e, req)
+		if out.Error {
+			return nil, errors.New(out.Text)
+		}
+		return jsonv.Parse([]byte(out.Text))
+	})
+	engine.HandleUnlocked("browser_fetch", func(e *engine.Engine, req jsonv.Value) (jsonv.Value, error) {
+		out := toolFetchWebpage(e, req)
+		if out.Error {
+			return nil, errors.New(out.Text)
+		}
+		return engine.Object("overview", out.Text), nil
 	})
 }
 

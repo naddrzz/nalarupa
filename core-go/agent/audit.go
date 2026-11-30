@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/naddrzz/nalarupa/core-go/a11y"
 	"github.com/naddrzz/nalarupa/core-go/doc"
 	"github.com/naddrzz/nalarupa/core-go/engine"
 	"github.com/naddrzz/nalarupa/core-go/jsonv"
@@ -34,11 +35,84 @@ func AppendDesignAuditWithSnapshot(e *engine.Engine, snap *engine.AuditSnapshot,
 	if snap == nil || snap.Root == nil {
 		return reportText
 	}
-	findings := collectDesignAuditSnapshot(snap, reportText)
+	a11yRep := a11y.Audit(snap.Root, snap.Libs, snap.FlatsByTopID)
+	stripped := stripSupersededValidateIssues(reportText, a11yRep.CoveredContrastIDs(), a11yRep.CoveredTypographyIDs())
+	findings := collectDesignAuditSnapshot(snap, stripped)
+	findings = append(findings, a11yRep.Messages()...)
 	if len(findings) == 0 {
-		return reportText
+		return stripped
 	}
-	return appendIssueBullets(reportText, findings)
+	return appendIssueBullets(stripped, findings)
+}
+
+func parseValidateTextLineID(line string) (id, kind string) {
+	if !strings.HasPrefix(line, "- text \"") {
+		return "", ""
+	}
+	for _, spec := range []struct {
+		marker string
+		kind   string
+	}{
+		{"): contrast ", "contrast"},
+		{"): body text at ", "typography"},
+	} {
+		if end := strings.Index(line, spec.marker); end > 0 {
+			prefix := line[:end]
+			if open := strings.LastIndex(prefix, " ("); open > 0 {
+				return prefix[open+2:], spec.kind
+			}
+		}
+	}
+	return "", ""
+}
+
+func stripSupersededValidateIssues(text string, contrastIDs, typoIDs map[string]bool) string {
+	if len(contrastIDs) == 0 && len(typoIDs) == 0 {
+		return text
+	}
+	const head = "## Issues detected (fix them in the next call)\n"
+	at := strings.Index(text, head)
+	if at < 0 {
+		return text
+	}
+	start := at + len(head)
+	end := start
+	for strings.HasPrefix(text[end:], "- ") {
+		if i := strings.IndexByte(text[end:], '\n'); i >= 0 {
+			end += i + 1
+		} else {
+			end = len(text)
+		}
+	}
+	if end == start {
+		return text
+	}
+	var kept strings.Builder
+	rest := text[start:end]
+	for len(rest) > 0 {
+		nl := strings.IndexByte(rest, '\n')
+		var line, next string
+		if nl >= 0 {
+			line, next = rest[:nl+1], rest[nl+1:]
+		} else {
+			line, next = rest, ""
+		}
+		rest = next
+		id, kind := parseValidateTextLineID(line)
+		if (kind == "contrast" && contrastIDs[id]) || (kind == "typography" && typoIDs[id]) {
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if kept.Len() == 0 {
+		before := strings.TrimRight(text[:at], "\n")
+		after := strings.TrimLeft(text[end:], "\n")
+		if after == "" {
+			return before + "\n"
+		}
+		return before + "\n\n" + after
+	}
+	return text[:start] + kept.String() + text[end:]
 }
 
 func appendIssueBullets(text string, warnings []string) string {

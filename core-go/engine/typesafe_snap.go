@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"hash/fnv"
 	"slices"
 	"strings"
@@ -8,7 +9,10 @@ import (
 
 	"github.com/naddrzz/nalarupa/core-go/doc"
 	"github.com/naddrzz/nalarupa/core-go/export"
+	"github.com/naddrzz/nalarupa/core-go/history"
 	"github.com/naddrzz/nalarupa/core-go/jsonv"
+	"github.com/naddrzz/nalarupa/core-go/layout"
+	"github.com/naddrzz/nalarupa/core-go/render"
 	"github.com/naddrzz/nalarupa/core-go/resolve"
 	"github.com/naddrzz/nalarupa/core-go/script"
 	"github.com/naddrzz/nalarupa/core-go/typesafe"
@@ -17,6 +21,33 @@ import (
 
 // MaxTypeSafeRevisions caps automatic visual revision rounds per screen per turn so an agent never loops indefinitely.
 const MaxTypeSafeRevisions = 2
+
+// BestScreenSnapshot tracks the best observed visual and deterministic accessibility snapshot of a screen
+// within a turn so regressing auto-revisions can roll back monotonically via e.Commit.
+type BestScreenSnapshot struct {
+	Hash           uint64
+	TypeSafeScore  int
+	A11yViolations int
+	A11yClasses    map[string]bool
+	HasA11y        bool
+	HasTypeSafe    bool
+	Decision       *typesafe.Decision
+	ScreenNode     *jsonv.Object
+	VarDefs        map[string]jsonv.Value
+	CompDefs       map[string]jsonv.Value
+}
+
+// ScreenEvalOutcome reports the result of applying a completed screen evaluation under EditGate+Lock.
+type ScreenEvalOutcome struct {
+	Attempt      int
+	MaxRevs      int
+	CanRevise    bool
+	SameDoc      bool
+	HashMismatch bool
+	RolledBack   bool
+	RollbackNote string
+	RestoredHash uint64
+}
 
 // ScreenEvalPlan captures everything needed under Engine.Lock to render and evaluate a single finished/edited
 // screen completely off-lock (never rendering the whole multi-screen canvas or re-evaluating untouched screens).
@@ -27,10 +58,18 @@ type ScreenEvalPlan struct {
 	SourceDoc    *doc.Doc
 	Tree         *usvg.Tree
 	Scale        float64
+	ViewX        float64
+	ViewY        float64
 	Downloads    []string
 	Runs         *script.Runs
 	CallDoc      *doc.Doc
 	CallLibs     []resolve.Lib
+	ScreenNode   *jsonv.Object
+	VarDefs      map[string]jsonv.Value
+	CompDefs     map[string]jsonv.Value
+	AuditRoot    *jsonv.Object
+	AuditLibs    []resolve.Lib
+	AuditFlats   []render.Flat
 	CachedRevise *typesafe.Decision
 }
 
@@ -435,24 +474,146 @@ func (e *Engine) isFinishedCandidateScreen(ch jsonv.Value, pens []string) (id, n
 	return id, name, f.W, f.H, true
 }
 
-func (e *Engine) buildScreenEvalPlan(id, name string, hash uint64, w, h float64) (ScreenEvalPlan, bool) {
+func cloneLibsList(libs []resolve.Lib) []resolve.Lib {
+	if len(libs) == 0 {
+		return nil
+	}
+	out := make([]resolve.Lib, len(libs))
+	for i, l := range libs {
+		out[i] = resolve.Lib{Alias: l.Alias, Root: jsonv.Clone(l.Root)}
+	}
+	return out
+}
+
+func collectVarRefsInValue(v jsonv.Value, out map[string]bool, depth int) {
+	if depth > 64 {
+		return
+	}
+	switch x := v.(type) {
+	case string:
+		if strings.HasPrefix(x, "$") && len(x) > 1 {
+			out[x[1:]] = true
+		}
+	case *jsonv.Array:
+		for _, it := range x.Items {
+			collectVarRefsInValue(it, out, depth+1)
+		}
+	case *jsonv.Object:
+		x.Each(func(k string, val jsonv.Value) {
+			if isNonVarNodeKey(k) {
+				return
+			}
+			collectVarRefsInValue(val, out, depth+1)
+		})
+	}
+}
+
+func collectScreenDependencies(docRoot *jsonv.Object, screen jsonv.Value, reusableByID map[string]jsonv.Value) (map[string]jsonv.Value, map[string]jsonv.Value) {
+	compDefs := map[string]jsonv.Value{}
+	var compQueue []string
+	enqueueRefs := func(node jsonv.Value) {
+		doc.Walk([]jsonv.Value{node}, func(n jsonv.Value) {
+			if jsonv.StrIs(jsonv.Get(n, "type"), "ref") {
+				ref := jsonv.StrOr(jsonv.Get(n, "ref"))
+				if ref != "" && !strings.Contains(ref, ":") {
+					if _, seen := compDefs[ref]; !seen && reusableByID[ref] != nil {
+						compDefs[ref] = jsonv.Clone(reusableByID[ref])
+						compQueue = append(compQueue, ref)
+					}
+				}
+			}
+		})
+	}
+	enqueueRefs(screen)
+	for len(compQueue) > 0 {
+		cid := compQueue[0]
+		compQueue = compQueue[1:]
+		enqueueRefs(compDefs[cid])
+	}
+
+	varNames := map[string]bool{}
+	collectVarRefsInValue(screen, varNames, 0)
+	for _, comp := range compDefs {
+		collectVarRefsInValue(comp, varNames, 0)
+	}
+
+	varDefs := map[string]jsonv.Value{}
+	if varsObj := jsonv.Obj(jsonv.Get(docRoot, "variables")); varsObj != nil {
+		var varQueue []string
+		for vn := range varNames {
+			varQueue = append(varQueue, vn)
+		}
+		for len(varQueue) > 0 {
+			vn := varQueue[0]
+			varQueue = varQueue[1:]
+			if _, seen := varDefs[vn]; seen {
+				continue
+			}
+			if def, ok := varsObj.Get(vn); ok {
+				varDefs[vn] = jsonv.Clone(def)
+				nested := map[string]bool{}
+				collectVarRefsInValue(def, nested, 0)
+				for nvn := range nested {
+					if _, seen := varDefs[nvn]; !seen {
+						varQueue = append(varQueue, nvn)
+					}
+				}
+			}
+		}
+	}
+	return varDefs, compDefs
+}
+
+func (e *Engine) buildScreenEvalPlan(
+	id, name string,
+	hash uint64,
+	w, h float64,
+	auditRoot *jsonv.Object,
+	auditLibs []resolve.Lib,
+	reusableByID map[string]jsonv.Value,
+) (ScreenEvalPlan, bool) {
 	scale := typesafe.IdealRasterScale(w, h)
 	e.Assets.Record()
 	runs := &script.Runs{}
-	tree, err := e.exportCtx(e.Doc, e.Libs, runs).NodeTreeAt(id, scale)
+	tree, view, err := e.exportCtx(e.Doc, e.Libs, runs).NodeTreeWithViewAt(id, scale)
 	waits := e.Assets.Recorded()
 	if err != nil || tree == nil {
 		return ScreenEvalPlan{}, false
 	}
+	ch := e.Doc.Find(id)
+	var screenNode *jsonv.Object
+	var varDefs, compDefs map[string]jsonv.Value
+	if obj := jsonv.Obj(ch); obj != nil {
+		screenNode = cloneRoot(obj)
+		varDefs, compDefs = collectScreenDependencies(e.Doc.Root, ch, reusableByID)
+	}
+	var auditFlats []render.Flat
+	if l, ok := e.Renderer.Layers[id]; ok && len(l.Flat) > 0 {
+		auditFlats = slices.Clone(l.Flat)
+	} else if ch != nil {
+		res := resolve.New(e.Doc.Root, e.Libs)
+		if rn := res.Resolve(ch); rn != nil {
+			layout.Layout(rn, e.Fonts)
+			flattenRNodeForAudit(rn, 0, false, &auditFlats)
+		}
+	}
 	plan := ScreenEvalPlan{
-		ID:        id,
-		Name:      name,
-		Hash:      hash,
-		SourceDoc: e.Doc,
-		Tree:      tree,
-		Scale:     scale,
-		Downloads: waits,
-		Runs:      runs,
+		ID:         id,
+		Name:       name,
+		Hash:       hash,
+		SourceDoc:  e.Doc,
+		Tree:       tree,
+		Scale:      scale,
+		ViewX:      view.X,
+		ViewY:      view.Y,
+		Downloads:  waits,
+		Runs:       runs,
+		ScreenNode: screenNode,
+		VarDefs:    varDefs,
+		CompDefs:   compDefs,
+		AuditRoot:  auditRoot,
+		AuditLibs:  auditLibs,
+		AuditFlats: auditFlats,
 	}
 	if len(waits) > 0 || !runs.IsEmpty() {
 		plan.CallDoc, plan.CallLibs = e.snapshot()
@@ -495,6 +656,8 @@ func (e *Engine) PlanTurnTypeSafeEvaluations(agentID string) []ScreenEvalPlan {
 	e.Sync()
 
 	activeMinScore := e.TypeSafeMinScore()
+	var auditRoot *jsonv.Object
+	var auditLibs []resolve.Lib
 	var plans []ScreenEvalPlan
 	for _, ch := range e.Doc.Children() {
 		topID, name, w, h, ok := e.isFinishedCandidateScreen(ch, pens)
@@ -532,16 +695,67 @@ func (e *Engine) PlanTurnTypeSafeEvaluations(agentID string) []ScreenEvalPlan {
 			}
 		}
 
-		if plan, built := e.buildScreenEvalPlan(topID, name, hash, w, h); built {
+		if auditRoot == nil {
+			auditRoot = cloneRoot(e.Doc.Root)
+			auditLibs = cloneLibsList(e.Libs)
+		}
+		if plan, built := e.buildScreenEvalPlan(topID, name, hash, w, h, auditRoot, auditLibs, reusableByID); built {
 			plans = append(plans, plan)
 		}
 	}
 	return plans
 }
 
+// RefreshScreenEvalPlan re-checks a pending sibling ScreenEvalPlan after an earlier rollback may have
+// mutated shared variables or reusable components. Must be called under Engine.Lock.
+func (e *Engine) RefreshScreenEvalPlan(plan ScreenEvalPlan) (ScreenEvalPlan, bool) {
+	if plan.SourceDoc != nil && e.Doc != plan.SourceDoc || e.Doc == nil || e.Doc.Root == nil {
+		return ScreenEvalPlan{}, true
+	}
+	ch := e.Doc.Find(plan.ID)
+	if ch == nil {
+		return ScreenEvalPlan{}, true
+	}
+	reusableByID := CollectReusableComponents(e.Doc.Root)
+	curHash := ScreenVisualHashWithComponents(e.Doc.Root, ch, reusableByID)
+	if curHash == plan.Hash {
+		return plan, false
+	}
+	activeMinScore := e.TypeSafeMinScore()
+	if e.Agent.EvaluatedScreenHashes[plan.ID] == curHash {
+		prev := e.Agent.LastScreenDecisions[plan.ID]
+		if prev != nil && prev.PassScore == activeMinScore {
+			maxRevs := e.TypeSafeEffectiveMaxRevisions()
+			if prev.Verdict == "revise" && maxRevs > 0 && e.Agent.ScreenEvalRevisions[plan.ID] < maxRevs {
+				return ScreenEvalPlan{
+					ID:           plan.ID,
+					Name:         plan.Name,
+					Hash:         curHash,
+					SourceDoc:    e.Doc,
+					CachedRevise: prev,
+				}, false
+			}
+			return ScreenEvalPlan{}, true
+		}
+	}
+	e.Sync()
+	w, h := 0.0, 0.0
+	if f := e.Renderer.Find(plan.ID); f != nil {
+		w, h = f.W, f.H
+	} else {
+		w, _ = resolve.Num(jsonv.Get(ch, "width"))
+		h, _ = resolve.Num(jsonv.Get(ch, "height"))
+	}
+	if w <= 0 || h <= 0 {
+		return ScreenEvalPlan{}, true
+	}
+	fresh, ok := e.buildScreenEvalPlan(plan.ID, plan.Name, curHash, w, h, cloneRoot(e.Doc.Root), cloneLibsList(e.Libs), reusableByID)
+	return fresh, !ok
+}
+
 // RasterizeScreenPlan settles any pending asset downloads or script nodes for p and encodes ONLY that single
-// screen's visual PNG. Must be called WITHOUT holding Engine.Lock.
-func (e *Engine) RasterizeScreenPlan(p ScreenEvalPlan) ([]byte, error) {
+// screen's visual PNG, updating p.ViewX and p.ViewY if a redraw occurred. Must be called WITHOUT holding Engine.Lock.
+func (e *Engine) RasterizeScreenPlan(p *ScreenEvalPlan) ([]byte, error) {
 	until := time.Now().Add(settleWait)
 	redraw := len(p.Downloads) > 0 || (p.Runs != nil && !p.Runs.IsEmpty())
 	if p.Runs != nil && !p.Runs.IsEmpty() {
@@ -553,12 +767,434 @@ func (e *Engine) RasterizeScreenPlan(p ScreenEvalPlan) ([]byte, error) {
 	tree := p.Tree
 	if p.CallDoc != nil && redraw {
 		e.Locked(func() {
-			if fresh, err := e.exportCtx(p.CallDoc, p.CallLibs, &script.Runs{}).NodeTreeAt(p.ID, p.Scale); err == nil && fresh != nil {
+			if fresh, view, err := e.exportCtx(p.CallDoc, p.CallLibs, &script.Runs{}).NodeTreeWithViewAt(p.ID, p.Scale); err == nil && fresh != nil {
 				tree = fresh
+				p.ViewX = view.X
+				p.ViewY = view.Y
 			}
 		})
 	}
 	return export.EncodeTree(tree, "png", p.Scale, 0)
+}
+
+func replaceNodeInRootByID(root *jsonv.Object, targetID string, replacement jsonv.Value) bool {
+	var walk func(obj *jsonv.Object) bool
+	walk = func(obj *jsonv.Object) bool {
+		if obj == nil {
+			return false
+		}
+		kids := jsonv.Arr(jsonv.Get(obj, "children"))
+		if kids == nil {
+			return false
+		}
+		for i, k := range kids.Items {
+			if jsonv.StrIs(jsonv.Get(k, "id"), targetID) {
+				kids.Items[i] = replacement
+				return true
+			}
+		}
+		for _, k := range kids.Items {
+			if walk(jsonv.Obj(k)) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(root)
+}
+
+func nodeReferencesAnyComp(node jsonv.Value, reusableByID map[string]jsonv.Value, targets map[string]bool) bool {
+	if len(targets) == 0 || node == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	var q []string
+	doc.Walk([]jsonv.Value{node}, func(n jsonv.Value) {
+		if jsonv.StrIs(jsonv.Get(n, "type"), "ref") {
+			ref := jsonv.StrOr(jsonv.Get(n, "ref"))
+			if ref != "" && !strings.Contains(ref, ":") && !seen[ref] {
+				seen[ref] = true
+				q = append(q, ref)
+			}
+		}
+	})
+	for len(q) > 0 {
+		cid := q[0]
+		q = q[1:]
+		if targets[cid] {
+			return true
+		}
+		if comp := reusableByID[cid]; comp != nil {
+			doc.Walk([]jsonv.Value{comp}, func(n jsonv.Value) {
+				if jsonv.StrIs(jsonv.Get(n, "type"), "ref") {
+					ref := jsonv.StrOr(jsonv.Get(n, "ref"))
+					if ref != "" && !strings.Contains(ref, ":") && !seen[ref] {
+						seen[ref] = true
+						q = append(q, ref)
+					}
+				}
+			})
+		}
+	}
+	return false
+}
+
+func (e *Engine) restoreScreenToRoot(
+	plan ScreenEvalPlan,
+	best *BestScreenSnapshot,
+	reusableByID map[string]jsonv.Value,
+	a11yRegressed bool,
+	scoreDropped bool,
+	a11yNodeIDs map[string]bool,
+	a11yVars map[string]bool,
+) (rolledBack bool, restoredHash uint64) {
+	if best == nil || best.ScreenNode == nil || e.Doc == nil || e.Doc.Root == nil {
+		return false, 0
+	}
+	curScreen := e.Doc.Find(plan.ID)
+	if curScreen == nil {
+		return false, 0
+	}
+
+	liveVars := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+
+	// Collect sibling screens' dependency snapshots for conflict checks.
+	conflictVar := func(varName string) bool {
+		bestVal := best.VarDefs[varName]
+		var liveVal jsonv.Value
+		if liveVars != nil {
+			liveVal, _ = liveVars.Get(varName)
+		}
+		for _, ch := range e.Doc.Children() {
+			if !jsonv.StrIs(jsonv.Get(ch, "type"), "frame") || jsonv.IsTrue(jsonv.Get(ch, "reusable")) {
+				continue
+			}
+			otherID := jsonv.StrOr(jsonv.Get(ch, "id"))
+			if otherID == "" || otherID == plan.ID {
+				continue
+			}
+			otherBest := e.Agent.BestScreenSnapshots[otherID]
+			if otherBest == nil {
+				continue
+			}
+			if obVal, ok := otherBest.VarDefs[varName]; ok && !jsonv.Equal(obVal, bestVal) && jsonv.Equal(obVal, liveVal) {
+				return true
+			}
+		}
+		return false
+	}
+
+	conflictComp := func(compID string) bool {
+		bestComp := best.CompDefs[compID]
+		liveComp := reusableByID[compID]
+		for _, ch := range e.Doc.Children() {
+			if !jsonv.StrIs(jsonv.Get(ch, "type"), "frame") || jsonv.IsTrue(jsonv.Get(ch, "reusable")) {
+				continue
+			}
+			otherID := jsonv.StrOr(jsonv.Get(ch, "id"))
+			if otherID == "" || otherID == plan.ID {
+				continue
+			}
+			otherBest := e.Agent.BestScreenSnapshots[otherID]
+			if otherBest == nil {
+				continue
+			}
+			if obComp, ok := otherBest.CompDefs[compID]; ok && !jsonv.Equal(obComp, bestComp) && jsonv.Equal(obComp, liveComp) {
+				return true
+			}
+		}
+		return false
+	}
+
+	restoreVars := map[string]jsonv.Value{}
+	blockedVars := map[string]bool{}
+	for vn, bestDef := range best.VarDefs {
+		var liveDef jsonv.Value
+		var ok bool
+		if liveVars != nil {
+			liveDef, ok = liveVars.Get(vn)
+		}
+		if !ok || !jsonv.Equal(liveDef, bestDef) {
+			if conflictVar(vn) {
+				blockedVars[vn] = true
+			} else {
+				restoreVars[vn] = bestDef
+			}
+		}
+	}
+
+	restoreComps := map[string]jsonv.Value{}
+	blockedComps := map[string]bool{}
+	for cid, bestComp := range best.CompDefs {
+		liveComp := reusableByID[cid]
+		if liveComp == nil || !jsonv.Equal(liveComp, bestComp) {
+			if conflictComp(cid) {
+				blockedComps[cid] = true
+			} else {
+				restoreComps[cid] = bestComp
+			}
+		}
+	}
+
+	screenChanged := !sameScreenWithoutPlacement(curScreen, best.ScreenNode)
+	if !screenChanged && len(restoreVars) == 0 && len(restoreComps) == 0 {
+		return false, 0
+	}
+	if len(blockedVars) > 0 || len(blockedComps) > 0 {
+		if scoreDropped && !screenChanged {
+			return false, 0
+		}
+		if a11yRegressed {
+			for bv := range blockedVars {
+				if a11yVars["$"+bv] || a11yVars[bv] {
+					return false, 0
+				}
+			}
+			if len(blockedComps) > 0 {
+				for nid := range a11yNodeIDs {
+					baseID, _, _ := strings.Cut(nid, "/")
+					if target := e.Doc.Find(baseID); target != nil && nodeReferencesAnyComp(target, reusableByID, blockedComps) {
+						return false, 0
+					}
+				}
+				if !screenChanged {
+					return false, 0
+				}
+			}
+		}
+	}
+
+	before := cloneRoot(e.Doc.Root)
+	if screenChanged {
+		restored := copyScreenWithLivePlacement(best.ScreenNode, curScreen)
+		replaceNodeInRootByID(e.Doc.Root, plan.ID, restored)
+	}
+	if len(restoreVars) > 0 {
+		varsObj := jsonv.Obj(jsonv.Get(e.Doc.Root, "variables"))
+		if varsObj == nil {
+			varsObj = jsonv.NewObject()
+			e.Doc.Root.Set("variables", varsObj)
+		}
+		for vn, def := range restoreVars {
+			varsObj.Set(vn, jsonv.Clone(def))
+		}
+	}
+	if len(restoreComps) > 0 {
+		// Restore outer components before nested components so restoring a parent restores its children once.
+		compIDs := make([]string, 0, len(restoreComps))
+		compLens := make(map[string]int, len(restoreComps))
+		for cid, comp := range restoreComps {
+			compIDs = append(compIDs, cid)
+			compLens[cid] = len(jsonv.Marshal(comp))
+		}
+		slices.SortFunc(compIDs, func(a, b string) int {
+			if compLens[a] != compLens[b] {
+				return compLens[b] - compLens[a]
+			}
+			return strings.Compare(a, b)
+		})
+		for _, cid := range compIDs {
+			cloned := jsonv.Clone(restoreComps[cid])
+			if !replaceNodeInRootByID(e.Doc.Root, cid, cloned) {
+				if e.Doc.Find(cid) == nil {
+					if kids := jsonv.Arr(jsonv.Get(e.Doc.Root, "children")); kids != nil {
+						kids.Items = slices.Insert(kids.Items, 0, cloned)
+					}
+				}
+			}
+		}
+	}
+
+	if history.Same(before, e.Doc.Root) {
+		return false, 0
+	}
+	e.Commit(before)
+
+	restoredScreen := e.Doc.Find(plan.ID)
+	newReusables := CollectReusableComponents(e.Doc.Root)
+	actualHash := ScreenVisualHashWithComponents(e.Doc.Root, restoredScreen, newReusables)
+	return true, actualHash
+}
+
+// ApplyTypeSafeEvaluationResult records a completed TypeSafe + deterministic a11y evaluation under EditGate+Lock,
+// performing monotonic rollback via e.Commit(before) when an auto-revision increases deterministic a11y
+// violations, introduces a new violation class, or drops TypeSafe visual score below the turn's prior best.
+func copyScreenWithLivePlacement(src, live jsonv.Value) jsonv.Value {
+	cloned := jsonv.Clone(src)
+	if obj := jsonv.Obj(cloned); obj != nil {
+		if lObj := jsonv.Obj(live); lObj != nil {
+			if x, ok := lObj.Get("x"); ok {
+				obj.Set("x", jsonv.Clone(x))
+			}
+			if y, ok := lObj.Get("y"); ok {
+				obj.Set("y", jsonv.Clone(y))
+			}
+		}
+	}
+	return cloned
+}
+
+func sameScreenWithoutPlacement(cur, best jsonv.Value) bool {
+	return jsonv.Equal(cur, copyScreenWithLivePlacement(best, cur))
+}
+
+func (e *Engine) ApplyTypeSafeEvaluationResult(
+	plan ScreenEvalPlan,
+	dec *typesafe.Decision,
+	a11yViolations int,
+	a11yClasses map[string]bool,
+	hasA11y bool,
+	a11yNodeIDs map[string]bool,
+	a11yVars map[string]bool,
+	consumeRevision bool,
+) ScreenEvalOutcome {
+	if plan.SourceDoc != nil && e.Doc != plan.SourceDoc || e.Doc == nil || e.Doc.Root == nil {
+		return ScreenEvalOutcome{SameDoc: false}
+	}
+	curScreen := e.Doc.Find(plan.ID)
+	if curScreen == nil {
+		return ScreenEvalOutcome{SameDoc: false}
+	}
+	reusableByID := CollectReusableComponents(e.Doc.Root)
+	curHash := ScreenVisualHashWithComponents(e.Doc.Root, curScreen, reusableByID)
+	if curHash != plan.Hash {
+		return ScreenEvalOutcome{SameDoc: true, HashMismatch: true}
+	}
+
+	if e.Agent.EvaluatedScreenHashes == nil {
+		e.Agent.EvaluatedScreenHashes = map[string]uint64{}
+	}
+	if e.Agent.LastScreenDecisions == nil {
+		e.Agent.LastScreenDecisions = map[string]*typesafe.Decision{}
+	}
+	if e.Agent.ScreenEvalRevisions == nil {
+		e.Agent.ScreenEvalRevisions = map[string]int{}
+	}
+	if e.Agent.BestScreenSnapshots == nil {
+		e.Agent.BestScreenSnapshots = map[string]*BestScreenSnapshot{}
+	}
+
+	maxRevs := e.TypeSafeEffectiveMaxRevisions()
+	best := e.Agent.BestScreenSnapshots[plan.ID]
+	regressed := false
+	if best != nil && best.Hash != plan.Hash {
+		a11yCountWorse := hasA11y && best.HasA11y && a11yViolations > best.A11yViolations
+		a11yNewClass := false
+		if hasA11y && best.HasA11y {
+			for cls := range a11yClasses {
+				if !best.A11yClasses[cls] {
+					a11yNewClass = true
+					break
+				}
+			}
+		}
+		scoreDropped := dec != nil && best.HasTypeSafe && dec.Score < best.TypeSafeScore
+		regressed = a11yCountWorse || a11yNewClass || scoreDropped
+		if regressed {
+			rolled, restoredHash := e.restoreScreenToRoot(plan, best, reusableByID, a11yCountWorse || a11yNewClass, scoreDropped, a11yNodeIDs, a11yVars)
+			if rolled {
+				if restoredHash == best.Hash {
+					e.Agent.EvaluatedScreenHashes[plan.ID] = restoredHash
+					if best.Decision != nil {
+						e.Agent.LastScreenDecisions[plan.ID] = best.Decision
+					}
+				} else {
+					delete(e.Agent.EvaluatedScreenHashes, plan.ID)
+					delete(e.Agent.LastScreenDecisions, plan.ID)
+				}
+				// Recompute sibling decision validity if shared dependencies changed.
+				newReusables := CollectReusableComponents(e.Doc.Root)
+				for _, ch := range e.Doc.Children() {
+					if !jsonv.StrIs(jsonv.Get(ch, "type"), "frame") || jsonv.IsTrue(jsonv.Get(ch, "reusable")) {
+						continue
+					}
+					otherID := jsonv.StrOr(jsonv.Get(ch, "id"))
+					if otherID == "" || otherID == plan.ID {
+						continue
+					}
+					if prevH, ok := e.Agent.EvaluatedScreenHashes[otherID]; ok {
+						if ScreenVisualHashWithComponents(e.Doc.Root, ch, newReusables) != prevH {
+							delete(e.Agent.EvaluatedScreenHashes, otherID)
+							delete(e.Agent.LastScreenDecisions, otherID)
+						}
+					}
+				}
+				cur := e.Agent.ScreenEvalRevisions[plan.ID]
+				if restoredHash != best.Hash {
+					canRev := dec != nil && dec.Verdict != "pass" && maxRevs > 0 && cur < maxRevs
+					if canRev && consumeRevision {
+						cur++
+						e.Agent.ScreenEvalRevisions[plan.ID] = cur
+					}
+					note := fmt.Sprintf("Partially restored %q (%s) because a shared variable or component is in use by another screen.", plan.Name, plan.ID)
+					return ScreenEvalOutcome{
+						Attempt:      cur,
+						MaxRevs:      maxRevs,
+						CanRevise:    canRev,
+						SameDoc:      true,
+						RolledBack:   true,
+						RollbackNote: note,
+						RestoredHash: restoredHash,
+					}
+				}
+				note := fmt.Sprintf("Rolled back %q (%s) to turn best (score %d/100) after revision regression.", plan.Name, plan.ID, best.TypeSafeScore)
+				return ScreenEvalOutcome{
+					Attempt:      cur,
+					MaxRevs:      maxRevs,
+					CanRevise:    false,
+					SameDoc:      true,
+					RolledBack:   true,
+					RollbackNote: note,
+					RestoredHash: restoredHash,
+				}
+			}
+		}
+	}
+
+	// Update best snapshot only when not regressed (blocked rollback preserves the prior turn best).
+	snapScreen := plan.ScreenNode
+	if snapScreen == nil {
+		snapScreen = cloneRoot(jsonv.Obj(curScreen))
+	}
+	varDefs, compDefs := plan.VarDefs, plan.CompDefs
+	if varDefs == nil && compDefs == nil {
+		varDefs, compDefs = collectScreenDependencies(e.Doc.Root, curScreen, reusableByID)
+	}
+	clsCopy := make(map[string]bool, len(a11yClasses))
+	for k, v := range a11yClasses {
+		if v {
+			clsCopy[k] = true
+		}
+	}
+	nextBest := &BestScreenSnapshot{
+		Hash:           plan.Hash,
+		A11yViolations: a11yViolations,
+		A11yClasses:    clsCopy,
+		HasA11y:        hasA11y,
+		Decision:       dec,
+		ScreenNode:     snapScreen,
+		VarDefs:        varDefs,
+		CompDefs:       compDefs,
+	}
+	if dec != nil {
+		nextBest.TypeSafeScore = dec.Score
+		nextBest.HasTypeSafe = true
+	}
+	if !regressed && (best == nil || best.Hash != plan.Hash || (!best.HasTypeSafe && nextBest.HasTypeSafe) || (dec != nil && dec.Score >= best.TypeSafeScore)) {
+		e.Agent.BestScreenSnapshots[plan.ID] = nextBest
+	}
+
+	e.Agent.EvaluatedScreenHashes[plan.ID] = plan.Hash
+	e.Agent.LastScreenDecisions[plan.ID] = dec
+	cur := e.Agent.ScreenEvalRevisions[plan.ID]
+	if dec == nil || dec.Verdict == "pass" || maxRevs <= 0 || cur >= maxRevs {
+		return ScreenEvalOutcome{Attempt: cur, MaxRevs: maxRevs, CanRevise: false, SameDoc: true}
+	}
+	if consumeRevision {
+		cur++
+		e.Agent.ScreenEvalRevisions[plan.ID] = cur
+	}
+	return ScreenEvalOutcome{Attempt: cur, MaxRevs: maxRevs, CanRevise: true, SameDoc: true}
 }
 
 // RecordScreenEvaluation stores a completed TypeSafe decision for screenID at hash if sourceDoc still matches e.Doc,

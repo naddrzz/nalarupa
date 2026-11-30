@@ -79,6 +79,9 @@ func Attach(e *engine.Engine) {
 		e.Hooks.NoteFlagged = func(agent string, before *jsonv.Object) { NoteFlagged(e, agent, before) }
 		e.Hooks.SaveChat = func() error { return saveChat(e) }
 	})
+	e.SetAsyncToolHook(func(name string, args jsonv.Value) (engine.ToolOut, bool) {
+		return callBrowserTool(e, name, args)
+	})
 }
 
 // emit sends an agent event (chat and canvas) carrying the agent's identity, so the UI can color it.

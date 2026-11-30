@@ -198,6 +198,7 @@ func flushChatSaves() error {
 func Shutdown(e *engine.Engine) error {
 	Stop(e)
 	CancelLogin()
+	CloseBrowser(e)
 	deadline := time.Now().Add(shutdownWait)
 	// Running outlasts Active across a queued or iteration handoff, until the next run has started.
 	for time.Now().Before(deadline) {

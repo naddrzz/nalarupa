@@ -95,12 +95,22 @@ func (c *Ctx) Missing(id string) string {
 
 // NodeTreeAt is the usvg tree of node id's SVG at scale (see svg.NodeSVGAtRaster).
 func (c *Ctx) NodeTreeAt(id string, scale float64) (*usvg.Tree, error) {
-	markup, _, _, ok := svg.NodeSVGAtRaster(c.Doc, c.Libs, id, scale, c.Fonts, c.Assets, c.expand())
+	tree, _, err := c.NodeTreeWithViewAt(id, scale)
+	return tree, err
+}
+
+// NodeTreeWithViewAt is NodeTreeAt plus the SVG viewBox rect (whose X, Y give the raster origin in doc coordinates).
+func (c *Ctx) NodeTreeWithViewAt(id string, scale float64) (*usvg.Tree, svg.Rect, error) {
+	markup, view, _, ok := svg.NodeSVGAtRaster(c.Doc, c.Libs, id, scale, c.Fonts, c.Assets, c.expand())
 	if !ok {
-		return nil, errors.New(c.Missing(id))
+		return nil, svg.Rect{}, errors.New(c.Missing(id))
 	}
 	opt := c.TreeOptions()
-	return usvg.FromStr(markup, &opt)
+	tree, err := usvg.FromStr(markup, &opt)
+	if err != nil {
+		return nil, svg.Rect{}, err
+	}
+	return tree, view, nil
 }
 
 // NodePNG is NodeImage as PNG.
