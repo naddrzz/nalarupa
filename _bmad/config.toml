@@ -1,5 +1,9 @@
 [core]
 project_name = "nalarupa"
 output_folder = "{project-root}/_bmad-output"
-communication_language = "Indonesian"
-document_output_language = "English"
+
+[modules.core-tools]
+design_system = "app/theme.go"
+
+[modules.method]
+repo_topology = "monorepo"
