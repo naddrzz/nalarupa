@@ -1,13 +1,13 @@
 /* Kelir: token dan komponen untuk mockup. DESIGN.md menang bila ada perbedaan.
    Bagian DESIGN.md yang diwujudkan: Colors, Typography, Layout & Spacing, Elevation, Shapes, Components. */
 :root{
-  --stage:#0E0C0A; --panel:#181513; --well:#24201E; --raised:#292523; --hover:#322E2B; --press:#211D1B;
+  --stage:#0E0C0A; --panel:#181513; --well:#24201E; --raised:#292523; --hover:#322E2B; --hover-raised:#443E3A; --button-raised:#3A3531; --press:#211D1B;
   --line:#2E2A28; --line-strong:#746F6C;
   --ink:#EEECEA; --ink-2:#B8B5B2; --ink-3:#9A9692; --ink-off:#6B6865;
   --canvas:#EEECEA; --canvas-line:#C0BDBA; --canvas-ink:#4C4742;
   --you:#2B5FE0; --you-lift:#82A9FA; --you-tint:#182950;
-  --act:#FC6B33; --act-hover:#FE8350; --act-press:#E55828; --act-ink:#1B110C; --act-lift:#FD8A54; --act-tint:#421E12;
-  --ok:#67CD87; --ok-tint:#14301C; --warn:#EBB34B; --warn-tint:#3B2706; --danger:#FB7475; --danger-solid:#CC3336; --danger-tint:#421616;
+  --act:#FC6B33; --act-hover:#FE8350; --act-press:#E55828; --act-ink:#1B110C;
+  --ok:#67CD87; --warn:#EBB34B; --warn-tint:#3B2706; --danger:#FB7475; --danger-tint:#421616;
   --guide:#DD2A1A;
   --a1:#068076; --a1-lift:#4CD7C8; --a1-tint:#02332F;
   --a2:#37830F; --a2-lift:#97D083; --a2-tint:#1B3213;
@@ -37,13 +37,18 @@ svg.i.f{fill:currentColor;stroke:none}
 
 /* rangka */
 .app{position:relative;background:var(--stage);overflow:hidden;display:flex;flex-direction:column;user-select:none}
-.top{height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top{height:44px;flex:none;display:flex;align-items:center;gap:2px;padding:0 8px 0 0;background:var(--panel);border-bottom:1px solid var(--line)}
+/* Identitas dokumen selebar panel kiri: alat tidak pernah bergeser saat nama atau status simpan berubah */
+.top>.id{width:var(--lw,312px);height:100%;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px 0 8px;margin-right:6px;border-right:1px solid var(--line);min-width:0}
+.top>.id>button:last-child{min-width:0;flex:1;height:38px;padding:0 6px;border-radius:var(--r-ctl);display:flex;flex-direction:column;justify-content:center}
+.top>.id>button:last-child:hover{background:var(--hover)}
 .body{flex:1;min-height:0;display:flex;position:relative}
 .dock{flex:none;background:var(--panel);display:flex;flex-direction:column;min-height:0;position:relative}
 .dock.l{border-right:1px solid var(--line)}.dock.r{border-left:1px solid var(--line)}
 .stage{flex:1;min-width:0;position:relative;background:var(--canvas);overflow:hidden}
 
 .foot{height:28px;flex:none;display:flex;align-items:center;gap:4px;padding:0 6px;background:var(--panel);border-top:1px solid var(--line);font-size:12px;line-height:16px;color:var(--ink-2)}
+.run{display:flex;align-items:center;min-width:0;flex:0 1 auto}
 .sep{width:1px;height:16px;background:var(--line);margin:0 6px;flex:none}
 
 /* kontrol */
@@ -62,20 +67,35 @@ svg.i.f{fill:currentColor;stroke:none}
 .btn.press{background:var(--press)}.btn.pri.press{background:var(--act-press)}.btn.pri.off{background:var(--press);color:var(--ink-off)}
 .btn.sm{height:24px;padding:0 8px;font-size:12px}
 .btn.lg{height:32px;padding:0 14px}
-.fld{height:28px;border-radius:var(--r-ctl);background:var(--well);display:flex;align-items:center;gap:6px;padding:0 8px;position:relative;min-width:0;flex:1;color:var(--ink)}
+.fld{height:28px;border-radius:var(--r-ctl);background:var(--well);display:flex;align-items:center;gap:4px;padding:0 8px;position:relative;min-width:0;flex:1;color:var(--ink)}
 .fld::after{content:"";position:absolute;left:4px;right:4px;bottom:0;height:1px;background:var(--line-strong)}
-.fld:hover,.fld.hov{background:var(--hover)}
-.fld .k{color:var(--ink-3);width:12px;flex:none;font-size:12px;text-align:center}
+.fld:hover,.fld.hov{background:var(--hover)}.fld:hover::after,.fld.hov::after{background:var(--ink-3)}
+.fld .k{color:var(--ink-3);width:12px;flex:none;font-size:12px;text-align:center}.fld .k:has(svg){width:16px}
+.fld .sw{margin-right:4px}
 .fld .v{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .fld .u{color:var(--ink-3);font-size:12px;flex:none}
+/* Mode adalah pilihan, satuan bukan: mode lebih terang dan punya isi sendiri. Bila sempit, mode yang mengalah, bukan angkanya */
+.fld .v{flex:1 0 auto}.fld .v:not(.num){flex:1 1 0}
+.fld .md{height:24px;min-width:24px;text-align:center;padding:0 3px;border-radius:3px;background:var(--hover);color:var(--ink-2);font-size:12px;line-height:24px;flex:none;white-space:nowrap}
+.fld.hasmd{padding-right:4px;flex-wrap:wrap;overflow:hidden;align-content:flex-start;row-gap:8px;padding-top:2px;padding-bottom:0}.fld.hasmd>*{line-height:24px}
+.fld .md.arr{margin:0 -3px 0 -4px;padding:0}
+.fld .md.off{background:none;color:var(--ink-off)}
+.fld:hover .md{background:var(--button-raised)}
+.fld.area{height:46px;align-items:flex-start;padding:5px 8px;line-height:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .fld.act{outline:2px solid var(--you-lift);outline-offset:0;background:var(--well)}.fld.act::after{display:none}
 .fld.err::after{background:var(--danger);height:2px}
 .fld.wait::after{background:var(--you-lift);height:2px;-webkit-mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 9px);mask:repeating-linear-gradient(90deg,#000 0 5px,transparent 5px 9px)}
 .fld.off{color:var(--ink-off);background:none}.fld.off::after{background:var(--line)}
+/* Hanya-baca: nilainya informasi, jadi tetap terbaca. Yang hilang adalah tanda bahwa ia dapat diubah */
+.fld.ro,.fld.ro:hover{color:var(--ink-2);background:none}.fld.ro::after,.fld.ro:hover::after{display:none}
+.tip{background:var(--button-raised);color:var(--ink);border-radius:var(--r-ctl);padding:5px 8px;font-size:12px;line-height:16px;box-shadow:var(--float);white-space:nowrap}.tip .i3{color:var(--ink-2)}
+.box{width:16px;height:16px;border-radius:var(--r-tick);flex:none;box-shadow:inset 0 0 0 1.5px var(--line-strong);display:grid;place-items:center}.box.on{background:var(--you-lift);box-shadow:none;color:var(--stage)}.box svg.i{width:12px;height:12px;stroke-width:3}
+.rad{width:16px;height:16px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 1.5px var(--line-strong)}.rad.on{box-shadow:inset 0 0 0 5px var(--you-lift)}
+.swt{width:32px;height:18px;border-radius:9px;flex:none;background:var(--well);box-shadow:inset 0 0 0 1px var(--line-strong);position:relative}.swt::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--ink-3)}.swt.on{background:var(--you-lift);box-shadow:none}.swt.on::after{left:17px;background:var(--stage)}
 .seg{display:flex;background:var(--well);border-radius:var(--r-ctl);padding:2px;gap:2px;flex:1}
 .seg>*{flex:1;height:24px;border-radius:3px;display:grid;place-items:center;color:var(--ink-2);font-size:12px;padding:0 6px;white-space:nowrap}
 .seg>button{min-width:28px}
-.seg>.on{background:var(--hover);color:var(--ink)}
+.seg>.on{background:var(--hover);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line-strong)}
 .tabs{display:flex;height:36px;flex:none;padding:0 6px;border-bottom:1px solid var(--line)}
 .tabs>button{padding:0 10px;color:var(--ink-3);position:relative;font-weight:500;display:flex;align-items:center;gap:6px}
 .tabs>button.on{color:var(--ink)}
@@ -85,8 +105,10 @@ svg.i.f{fill:currentColor;stroke:none}
 .kbd{color:var(--ink-3);font-size:12px;margin-left:auto;padding-left:16px}
 
 /* di atas permukaan raised, tombol naik satu tingkat supaya tetap terbaca sebagai tombol */
-.note .btn:not(.quiet),.pop .btn:not(.quiet),.up .btn:not(.quiet):not(.pri){background:#3A3531}
-.note .btn:not(.quiet):hover,.pop .btn:not(.quiet):hover,.up .btn:not(.quiet):not(.pri):hover{background:#443E3A}
+.ask .btn:not(.quiet):not(.pri):not(.off),.banner:not(.info) .btn:not(.quiet){box-shadow:inset 0 0 0 1px var(--ink-3)}
+.note .btn:not(.quiet),.pop .btn:not(.quiet),.up .btn:not(.quiet):not(.pri){background:var(--button-raised)}
+.note .btn:not(.quiet):hover,.pop .btn:not(.quiet):hover,.up .btn:not(.quiet):not(.pri):hover{background:var(--hover-raised)}
+.btn.off,.btn.off:hover{background:var(--press);color:var(--ink-off)}
 
 /* daerah gulir: bilah tipis, selalu terlihat bila isi lebih panjang */
 .scr{overflow-y:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#746F6C transparent}
@@ -97,11 +119,14 @@ svg.i.f{fill:currentColor;stroke:none}
 
 .sec>.fld,.sec>.seg,.col>.fld{flex:none}
 .g2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.g3 .fld{padding:0 6px}
 
 /* baris */
 .li{height:28px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:0;color:var(--ink-2);position:relative}
 .li:hover,.li.hov{background:var(--press)}
-.li.sel{background:var(--you-tint);color:var(--ink)}
+.li.sel,.li.sel:hover{background:var(--you-tint);color:var(--ink)}
+/* Fokus di baris digambar ke dalam, supaya tidak terpotong tepi panel */
+.li:focus-visible,.li.focus{outline-offset:-2px}
 .li.sel::before{content:"";position:absolute;left:0;top:0;bottom:0;width:2px;background:var(--you-lift)}
 .li svg.i{width:14px;height:14px;color:var(--ink-3)}
 .li.sel svg.i{color:var(--ink-2)}
