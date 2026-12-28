@@ -7,7 +7,7 @@ AI design editor, being rewritten from scratch in [Blood](https://blood-lang.org
 ## Policy
 
 - Never push to `dev` or `main`; open a PR against `dev`. `main` is release-only and moved by the maintainer.
-- Public repo: never name, quote, or copy code, assets, kits or text from other design tools. The `.pen` compatibility literals already in code (`pencil:` URL prefix, `"pencil:pending"`, the `pencil` script alias, `data-pen-node-clipboard`) are the only exception. Research notes stay outside the repo, never in `docs/`.
+- Public repo: never name, quote, or copy code, assets, kits or text from other design tools. The `.pen` compatibility literals already in code (`pencil:` URL prefix, `"pencil:pending"`, the `pencil` script alias, `data-pen-node-clipboard`) and the `.fig` file extension, as the name of an import format, are the only exceptions. Research notes stay outside the repo, never in `docs/`.
 - Regenerate README screenshots only with `cd app && CGO_ENABLED=1 go run ./cmd/shots` (it uses a fresh `NALARUPA_DATA`, so no personal recents or chats leak).
 - Write all new application code in Blood, under `blood/`; repository tooling such as `_bmad/` is exempt. `core-go/` and `app/` are frozen as the behavior reference: change them only for a critical fix to the shipping app, and delete them only in the cutover PR.
 - The rewrite must open and save existing `.pen` files and keep the MCP tool names and arguments. Ask the maintainer before breaking either.
