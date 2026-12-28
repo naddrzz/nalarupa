@@ -9,7 +9,7 @@ AI design editor, being rewritten from scratch in [Blood](https://blood-lang.org
 - Never push to `dev` or `main`; open a PR against `dev`. `main` is release-only and moved by the maintainer.
 - Public repo: never name, quote, or copy code, assets, kits or text from other design tools. The `.pen` compatibility literals already in code (`pencil:` URL prefix, `"pencil:pending"`, the `pencil` script alias, `data-pen-node-clipboard`) are the only exception. Research notes stay outside the repo, never in `docs/`.
 - Regenerate README screenshots only with `cd app && CGO_ENABLED=1 go run ./cmd/shots` (it uses a fresh `NALARUPA_DATA`, so no personal recents or chats leak).
-- Write all new code in Blood, under `blood/`. `core-go/` and `app/` are frozen as the behavior reference: change them only for a critical fix to the shipping app, and delete them only in the cutover PR.
+- Write all new application code in Blood, under `blood/`; repository tooling such as `_bmad/` is exempt. `core-go/` and `app/` are frozen as the behavior reference: change them only for a critical fix to the shipping app, and delete them only in the cutover PR.
 - The rewrite must open and save existing `.pen` files and keep the MCP tool names and arguments. Ask the maintainer before breaking either.
 - Never send provider keys, sign-in tokens or any other secret through Blood's own TLS or crypto (`tls`, `tls.io`, `http.tls`, `std.crypto`); they are unaudited. Link the platform's TLS or an audited library over FFI.
 - Set `allow_ffi: true` only on a dependency the PR names and justifies; it runs native code with the app's full rights.
@@ -26,7 +26,7 @@ AI design editor, being rewritten from scratch in [Blood](https://blood-lang.org
 
 - TODO: `blood/` does not exist yet, and no command in this section has been run in this repo. Verify them on the first refresh after it does.
 - Pin the compiler with `toolchain: "0.0.25"` in `blood/workspace.blood`. Upgrade only in a PR of its own, following that release's `UPGRADE.md`, then run `blood pkg update`; releases before 1.0 break compatibility.
-- Ask before installing a compiler. Blood refuses to download a missing pinned version when an agent runs it.
+- Ask before installing a compiler, and never set `BLOOD_TOOLCHAIN_AUTO=1`: it downloads a missing pinned version without asking.
 - While iterating run `blood test`; before a PR run `blood check`, `blood lint` and `blood build`. `blood test` alone can skip an untested `main()`.
 - On Linux, opening a window or rendering a PNG needs Clang 19+, a Vulkan driver and `wgpu-native` v29; without them `ui.run` returns `2`. Headless UI tests run without them.
 - Blood on Windows is experimental, and Windows is our primary release platform: name every Windows check you could not run in the PR.
