@@ -1,0 +1,38 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Tiga arah ruang kerja</title>
+<!-- Pembanding arah visual untuk keputusan UXD-1. Isi dan keadaan sama di ketiganya. -->
+<link rel="stylesheet" href="kelir.css"><script src="icons.js"></script><script src="kelir.js"></script>
+<style>
+.b .app,.app.b0{--stage:#0D0F12;--panel:#15181C;--well:#1B1F24;--raised:#22272D;--hover:#2C3239;--press:#1B1F24;--line:#272C33;--line-strong:#6A727C;--ink:#E9ECEF;--ink-2:#B0B6BD;--ink-3:#8F969E;--r-ctl:4px;font-size:12px;line-height:16px}
+.b0 .fld{border:1px solid var(--line-strong);height:26px}.b0 .fld::after{display:none}
+.b0 .ib.on{background:var(--act-tint);color:var(--act-lift)}.b0 .ib.on::after{display:none}
+.b0 .t14{font-size:13px;line-height:19px}
+.b0 .tabs{padding:6px;height:40px}.b0 .tabs>button{flex:1;justify-content:center;height:28px;border-radius:4px;background:var(--well)}.b0 .tabs>button.on{background:var(--hover)}.b0 .tabs>button.on::after{display:none}
+.c0{--panel:#1B1816;--well:#282421;--r-ctl:8px;--r-pop:14px}
+.c0 .isl{position:absolute;background:var(--panel);border-radius:14px;box-shadow:var(--float);z-index:20;overflow:hidden}
+.c0 .fld::after{display:none}.c0 .ib.on{background:var(--act);color:var(--act-ink)}.c0 .ib.on::after{display:none}
+.c0 .sec{border:0;padding:6px 12px 10px}
+</style>
+<div id="app"></div><script>
+const SIZES={'1024':[1024,640],'1440':[1440,900],'1920':[1920,1080]};
+const sz=Q.get('size')||'1440',[Wd,Hd]=SIZES[sz],d=Q.get('dir')||'a',small=Wd<1280;
+const cv=Q.get('canvas')=='white'?'#FFFFFF':'#EEECEA';document.documentElement.style.setProperty('--canvas',cv);
+if(d=='a')location.replace('editor.html?state=live&size='+sz+'&bare'+(Q.get('canvas')?'&canvas='+Q.get('canvas'):''));
+const BR='A reservation page for Pagi Kawung. Same look as the landing page, with a time picker.';
+const bs=[{k:'landing',name:'Landing',art:ART.landing(),edge:1},{k:'menu',name:'Menu',art:ART.menu(),edge:1},{k:'reserve',name:'Reservation',art:ART.reserve(6),edge:1}];
+const over=c=>sel(c,[72,484,560,56],{badge:'560 × 56'})+`<div class="prev" style="${c.R([680,1120,428,96])};--c:var(--a1)"></div>`+cur(c,[1000,1190],'Candra');
+const LR={rows:[[0,'v','frame','Reservation'],[0,'^','frame','Landing'],[1,'v','frame','Nav'],[1,'^','frame','Hero'],[2,'','type','Headline'],[2,'','type','Lead','sel'],[2,'v','frame','Actions'],[1,'','frame','Arch'],[0,'v','frame','Menu']]};
+const body=brief(BR,chip(ico('frame'),'Landing'))+say('Candra','I’ll keep the turmeric and pandan pair, but swap them: yellow ground, green for the one action that matters.')+`<div class="col">${step(ico('check'),'Read the landing page and its colors','4 s')}${step(ico('check'),'Drew the header and headline','9 s')}${step(ico('check'),'Drew the form panel','12 s')}${step(nib('var(--a1-lift)'),'<span style="color:var(--ink)">Drawing the time picker</span>','6 s')}</div>`;
+const run=runHead([['Candra','Drawing Reservation','31 s']]);
+let html='';
+if(d=='b'){const L=small?232:248,R=small?280:300,cam=small?{z:.285,x:12,y:44}:{z:.485,x:40,y:56};
+ html=`<div class="app b0" style="width:${Wd}px;height:${Hd}px">${topbar({}).replace(btn('Present','quiet','play'),ib('minus','Zoom out')+'<span class="num i2 t12" style="min-width:40px;text-align:center">'+Math.round(cam.z*100)+'%</span>'+ib('plus','Zoom in')+ib('fit','Fit')+'<span class="sep"></span>'+ib('play','Present')).replace(btn('Export','quiet','download'),ib('download','Export'))}<div class="body"><div class="dock l" style="width:${L}px">${dockTabs('Layers',['Layers','Slides'])}${layers(LR)}</div>${stage(cam,bs,over)}<div class="dock r" style="width:${R}px">${dockTabs('Agent',['Design','Agent'])}${agentPane({head:run,body,comp:{running:1,ph:'Add to this request'}})}</div></div></div>`}
+if(d=='c'){const cam=small?{z:.36,x:250,y:76}:{z:.52,x:330,y:84};
+ html=`<div class="app c0" style="width:${Wd}px;height:${Hd}px"><div class="body">${stage(cam,bs,over)}
+ <div class="isl row" style="left:12px;top:12px;height:44px;padding:0 8px;gap:2px">${ib('house','Home')}<span class="b" style="padding:0 6px">Pagi Kawung</span><span class="t12" style="color:var(--act-lift);padding-right:6px">Unsaved</span></div>
+ <div class="isl row" style="left:50%;transform:translateX(-50%);top:12px;height:44px;padding:0 8px;gap:2px">${TOOLS.map(([i,l],n)=>ib(i,l,n==0?'on':'')).join('')}</div>
+ <div class="isl row" style="right:12px;top:12px;height:44px;padding:0 8px;gap:2px">${ib('play','Present')}${ib('download','Export')}${ib('save','Save')}</div>
+ <div class="isl col" style="left:12px;top:68px;width:${small?212:248}px;height:${small?360:430}px">${layers(LR)}</div>
+ <div class="isl col" style="right:12px;top:68px;width:${small?216:248}px;height:${small?400:560}px">${inspector({icon:ico('type'),name:'Lead',x:'72',y:'484',w:'560',wm:'Fill',h:'56',text:{}})}</div>
+ <div class="isl col" style="left:50%;transform:translateX(-50%);bottom:14px;width:${small?460:560}px"><div class="row" style="gap:8px;padding:10px 8px 0 14px">${pres('Candra','drawing the time picker')}<span class="grow"></span><span class="i3 t12">Show conversation</span>${stopBtn()}</div><div style="padding:2px 8px 8px">${composer({running:1,ph:'Add to this request'}).replace('border-top:1px solid var(--line)','').replace('padding:8px 12px 12px','padding:6px 0 0')}</div></div></div></div>`}
+document.getElementById('app').innerHTML=html;
+</script></html>

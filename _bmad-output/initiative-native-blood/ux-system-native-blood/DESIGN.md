@@ -1,0 +1,394 @@
+---
+name: Kelir
+description: Sistem visual Nalarupa. Ruang gelap hangat yang tenang, satu layar terang, dan tanda yang selalu menyebut siapa yang bekerja.
+status: final
+approval: "disetujui maintainer, 28 Desember 2026"
+updated: "2026-12-28"
+sources:
+  - ../prd-native-blood/requirements.md
+  - ../arch-spine-native-blood/security-and-platform.md
+  - app/theme.go, app/widgets.go, app/motion.go (b9f0fcd)
+  - app/assets/brand/nalarupa.svg
+colors:
+  stage: '#0E0C0A'
+  panel: '#181513'
+  well: '#24201E'
+  raised: '#292523'
+  hover: '#322E2B'
+  hover-raised: '#443E3A'
+  button-raised: '#3A3531'
+  press: '#211D1B'
+  line: '#2E2A28'
+  line-strong: '#746F6C'
+  ink: '#EEECEA'
+  ink-2: '#B8B5B2'
+  ink-3: '#9A9692'
+  ink-off: '#6B6865'
+  canvas: '#EEECEA'
+  canvas-line: '#C0BDBA'
+  canvas-ink: '#4C4742'
+  you: '#2B5FE0'
+  you-lift: '#82A9FA'
+  you-tint: '#182950'
+  act: '#FC6B33'
+  act-hover: '#FE8350'
+  act-press: '#E55828'
+  act-ink: '#1B110C'
+  act-lift: '#FD8A54'
+  ok: '#67CD87'
+  warn: '#EBB34B'
+  warn-tint: '#3B2706'
+  danger: '#FB7475'
+  danger-tint: '#421616'
+  guide: '#DD2A1A'
+  on-mark: '#FFFFFF'
+  agent-1: '#068076'
+  agent-1-lift: '#4CD7C8'
+  agent-2: '#37830F'
+  agent-2-lift: '#97D083'
+  agent-3: '#067BA0'
+  agent-3-lift: '#54CFF5'
+  agent-4: '#CE2D87'
+  agent-4-lift: '#F99DC6'
+  agent-5: '#8E6E02'
+  agent-5-lift: '#DEB95C'
+  agent-6: '#9D4BD7'
+  agent-6-lift: '#D3A9F9'
+typography:
+  display: { fontFamily: system-ui, fontSize: 28px, fontWeight: '600', lineHeight: 34px }
+  title: { fontFamily: system-ui, fontSize: 20px, fontWeight: '600', lineHeight: 26px }
+  heading: { fontFamily: system-ui, fontSize: 16px, fontWeight: '600', lineHeight: 22px }
+  reading: { fontFamily: system-ui, fontSize: 14px, fontWeight: '400', lineHeight: 21px }
+  control: { fontFamily: system-ui, fontSize: 13px, fontWeight: '400', lineHeight: 18px }
+  small: { fontFamily: system-ui, fontSize: 12px, fontWeight: '400', lineHeight: 16px }
+  code: { fontFamily: monospace, fontSize: 12px, fontWeight: '400', lineHeight: 18px }
+rounded:
+  tick: 3px
+  control: 5px
+  pop: 8px
+  dialog: 12px
+spacing:
+  '1': 4px
+  '2': 8px
+  '3': 12px
+  '4': 16px
+  '5': 20px
+  '6': 24px
+  '8': 32px
+  row: 28px
+  control: 28px
+  control-dialog: 32px
+  top-bar: 44px
+  status-line: 28px
+  dock-left: 312px
+  dock-left-compact: 264px
+  dock-right: 264px
+  dock-right-compact: 240px
+components:
+  button-primary: { background: '{colors.act}', hover: '{colors.act-hover}', press: '{colors.act-press}', color: '{colors.act-ink}', radius: '{rounded.control}', height: '{spacing.control}' }
+  button: { background: '{colors.raised}', hover: '{colors.hover}', press: '{colors.press}', color: '{colors.ink}', radius: '{rounded.control}', height: '{spacing.control}' }
+  button-on-raised: { background: '{colors.button-raised}', hover: '{colors.hover-raised}', color: '{colors.ink}', radius: '{rounded.control}' }
+  button-quiet: { hover: '{colors.hover}', color: '{colors.ink-2}', radius: '{rounded.control}' }
+  button-stop: { background: '{colors.raised}', hover: '{colors.danger-tint}', color: '{colors.danger}', radius: '{rounded.control}', height: 24px }
+  button-danger: { hover: '{colors.danger-tint}', color: '{colors.danger}', radius: '{rounded.control}' }
+  icon-button: { size: '{spacing.control}', hover: '{colors.hover}', color: '{colors.ink-2}', radius: '{rounded.control}' }
+  base-bar: { height: 3px, background: '{colors.act}' }
+  field: { background: '{colors.well}', edge: '{colors.line-strong}', hover: '{colors.hover}', color: '{colors.ink}', radius: '{rounded.control}', height: '{spacing.control}' }
+  field-waiting: { edge: '{colors.you-lift}' }
+  field-error: { edge: '{colors.danger}' }
+  row: { height: '{spacing.row}', hover: '{colors.press}', selected: '{colors.you-tint}', edge: '{colors.you-lift}' }
+  menu: { background: '{colors.raised}', hover: '{colors.hover}', radius: '{rounded.pop}' }
+  dialog: { background: '{colors.panel}', radius: '{rounded.dialog}' }
+  notice: { background: '{colors.raised}', radius: '{rounded.pop}' }
+  question: { background: '{colors.warn-tint}', icon: '{colors.warn}', radius: '{rounded.pop}' }
+  brief: { background: '{colors.raised}', radius: '{rounded.pop}', font: '{typography.reading}' }
+  turn-result: { background: '{colors.raised}', radius: '{rounded.pop}' }
+  selection: { edge: '{colors.you}', halo: '{colors.on-mark}' }
+  size-badge: { background: '{colors.you}', color: '{colors.on-mark}', radius: '{rounded.tick}', font: '{typography.small}' }
+  agent-plate: { background: '{colors.agent-1}', color: '{colors.on-mark}', radius: '{rounded.tick}', font: '{typography.small}' }
+  focus-ring: { color: '{colors.you-lift}', width: 2px, offset: 1px }
+---
+
+# Kelir: sistem visual Nalarupa
+
+**Disetujui maintainer pada 28 Desember 2026.** Belum ada kode Blood dan belum ada uji di Windows. Perilaku ada di [EXPERIENCE.md](EXPERIENCE.md). Bila mockup berbeda dari dokumen ini, dokumen ini yang benar.
+
+## Brand & Style
+
+Dalam pertunjukan wayang, *kelir* adalah kain putih yang diterangi lampu, dan semua yang lain sengaja dibuat gelap. Itu alasan tema gelap dengan kanvas terang di Nalarupa: **satu layar terang untuk karya, dan ruang gelap yang tidak ikut bicara.** Nama ini hanya dipakai tim. Pengguna tidak pernah melihatnya.
+
+Tiga aturan menurunkan semua keputusan lain:
+
+1. **Karya memegang cahaya dan warna.** Antarmuka tidak pernah mewarnai, menutup atau mengilapkan desain pengguna.
+2. **Setiap tanda menyebut pemiliknya.** Nila berarti Anda. Warna lain selalu disertai nama agen.
+3. **Satu tempat untuk "sekarang".** Yang sedang berjalan atau menunggu ada di baris status bawah, bukan tersebar.
+
+**Dua tanda khas**, keduanya dari logo yang sudah ada (gunungan yang menjadi mata pena, dengan alas di bawahnya):
+
+| Tanda | Bentuk | Arti, dan hanya itu |
+|---|---|---|
+| **Bilah** | Siluet gunungan bercelah, 16 × 18 | Agen. Dipakai sebagai kursor di kanvas, penanda di panel, dan di baris status |
+| **Alas** | Garis `{components.base-bar.height}` warna `{colors.act}` di bawah kontrol | Yang sedang dipilih: tab aktif dan alat aktif |
+
+Komponen memakai bunga **kawung**: terisi untuk komponen utama, garis untuk instance. Bentuk itu sudah ada di logo dan terbaca tanpa warna.
+
+![Arah A, layar kerja utama](mockups/png/01-arah-a.png)
+
+*Agen menggambar "Reservation" sementara pengguna menyunting "Lead". Percakapan, kanvas dan Inspector terlihat bersamaan.*
+
+**Bukan ini:** kemilau, sinar atau gradien untuk menandai AI; ikon bintang; panel kaca; emoji; kartu di dalam kartu; pola batik sebagai hiasan latar.
+
+## Colors
+
+Netral memakai satu hue hangat (55° di OKLCH) dengan chroma di bawah 0,009. Cukup hangat untuk serasi dengan jingga merek, cukup netral untuk tidak menggeser penilaian warna. Rasio di bawah dihitung dengan rumus WCAG 2 dan dapat dilihat di [lembar komponen](mockups/kit.html).
+
+**Permukaan, dari belakang ke depan:**
+
+| Token | Dipakai untuk | Jangan untuk |
+|---|---|---|
+| `stage` | Latar Home, sela di luar panel, kotak kode | Panel |
+| `panel` | Bilah atas, panel, baris status, dialog | Kontrol |
+| `well` | Isi field, composer, segmented | Latar panel |
+| `raised` | Tombol, kartu brief, hasil giliran, menu, pesan | Bertumpuk di atas `raised` lain |
+| `hover`, `press` | Keadaan pointer dan tekan | Permukaan diam |
+| `line` | Pemisah antar seksi | Batas field: pakai `line-strong` |
+
+**Teks:** `ink` 15,4 : 1 untuk isi, `ink-2` 8,9 : 1 untuk keterangan, `ink-3` 6,2 : 1 di `panel` dan 5,2 : 1 di `raised` untuk satuan dan waktu. `ink-off` 3,3 : 1 hanya untuk kontrol mati, tidak pernah untuk informasi.
+
+**Makna.** Daftar ini tertutup. Warna baru memerlukan perubahan dokumen ini.
+
+| Keluarga | Artinya | Di kanvas | Di panel |
+|---|---|---|---|
+| **Nila** | Anda: seleksi, fokus, edit Anda yang menunggu, sasaran lepas | `you` | `you-lift`, `you-tint` |
+| **Jingga** | Aksi utama, pilihan aktif, belum tersimpan | Tidak dipakai | `act`, `act-lift` untuk teks |
+| **Agen 1 sampai 6** | Satu agen dalam satu chat, selalu bersama namanya | `agent-n` | `agent-n-lift` |
+| **Kuning** | Butuh jawaban Anda sekarang | Tidak dipakai | `warn`, `warn-tint` |
+| **Merah** | Gagal, atau akan menghilangkan pekerjaan | `guide` hanya untuk garis bantu | `danger`, `danger-tint` |
+| **Hijau** | Hasil pemeriksaan yang baik, di daftar laporan saja | Tidak dipakai | `ok` |
+
+```mermaid
+flowchart TD
+    A{Siapa pemilik tanda ini?} -- pengguna --> B[nila]
+    A -- agen --> C[warna agen itu, dengan nama]
+    A -- bukan siapa pun --> D{Butuh jawaban sekarang?}
+    D -- ya --> E[warn]
+    D -- tidak --> F{Gagal, atau menghapus pekerjaan?}
+    F -- ya --> G[danger]
+    F -- tidak --> H{Aksi utama di permukaan ini?}
+    H -- ya --> I[act, satu saja]
+    H -- tidak --> J[ink, ink-2 atau ink-3]
+```
+
+- **Agen tidak pernah nila atau jingga.** Di aplikasi sekarang, agen Langit berwarna biru yang mirip seleksi pengguna. Keenam warna baru berjarak 36° atau lebih dari nila di OKLCH, dan tidak memakai jingga atau merah.
+- **Warna agen dibagikan menurut urutan kedatangan di chat**, bukan menurut nama. Label putih di atas keenamnya berasio 4,75 : 1 atau lebih.
+- **Urutannya disusun untuk buta warna.** Pada simulasi protanopia dan deuteranopia, nila dan tiga agen pertama selalu berjarak 27 ΔE atau lebih. Agen keempat sampai keenam dapat menyerupai yang lain, bahkan nila. Karena itu nama dan bentuk wajib: tanda milik agen selalu membawa bilah atau label bernama, tanda milik Anda tidak pernah berbilah.
+- **Warna tidak pernah sendirian.** Agen selalu punya nama, kesalahan selalu punya ikon dan kalimat, status simpan selalu berupa kata.
+- **Permukaan berwarna hanya untuk pertanyaan.** `warn-tint` dipakai kartu izin dan tawaran pemulihan. Keterangan biasa memakai `raised`.
+
+**Kanvas.** `{colors.canvas}` adalah putih teduh, dipilih maintainer di [UXD-2](decisions-and-handoff.md#uxd-2--warna-kanvas). Frame putih terlihat tepinya, dan luminansnya 84% dari putih murni. Satu nilai untuk semua orang, tanpa pilihan di Settings. Di atasnya: `you` 4,7 : 1, `canvas-ink` 7,8 : 1, garis bantu dan keenam agen 4,0 : 1 atau lebih. Warna ini bukan isi dokumen dan tidak pernah ikut ekspor.
+
+**Tema terang** (UIX-31) adalah kelas T. Token di sini sudah bernama menurut peran, jadi tema terang berarti satu set nilai baru, bukan komponen baru.
+
+## Typography
+
+**Satu keluarga: font antarmuka milik sistem.** Segoe UI Variable di Windows, SF Pro di macOS, font sistem di Linux. Alasannya: tajam di setiap skala, mencakup aksara pengguna, langsung ada, dan inilah yang dimuat host UI tanpa berkas tambahan. Karakter Nalarupa datang dari bilah, alas dan komposisi, bukan dari font yang harus dibawa.
+
+| Peran | Ukuran / tinggi baris | Bobot | Dipakai untuk |
+|---|---|---|---|
+| `display` | 28 / 34 | 600 | Kalimat pembuka di Home. Satu per layar |
+| `title` | 20 / 26 | 600 | Judul halaman migrasi dan laporan |
+| `heading` | 16 / 22 | 600 | Judul dialog |
+| `reading` | 14 / 21 | 400 | Percakapan, brief, dokumentasi di aplikasi |
+| `control` | 13 / 18 | 400, 500, 600 | Semua kontrol, baris dan nilai. Ini ukuran dasar |
+| `small` | 12 / 16 | 400 | Satuan, waktu, keterangan. Ukuran terkecil |
+| `code` | 12 / 18 | 400 | JSON, skrip, jalur, warna heksadesimal |
+
+- **Tidak ada teks di bawah 12.** Aplikasi sekarang memakai 11 dan 10.
+- Bobot 600 untuk judul seksi, 500 untuk tombol dan nama, 400 untuk sisanya. Tebal tidak pernah berubah saat hover.
+- Kalimat biasa, bukan Huruf Besar Tiap Kata, dan tidak ada label kapital.
+- Bacaan panjang paling lebar 65 karakter. Nama dipotong di akhir, jalur berkas dipotong di tengah, angka tidak pernah dipotong. Teks yang dipotong selalu punya tooltip berisi teks penuh.
+- Angka yang berubah memakai digit selebar sama. Host 0.0.25 hanya mendokumentasikan `tabular_digits` dan `letter_spacing` untuk Android. Karena itu rancangan ini **tidak memakai letter spacing** di antarmuka, dan digit Segoe UI di Windows diperiksa di TV-2.
+
+## Layout & Spacing
+
+Kelipatan 4. Jarak di dalam kelompok 8, antar kelompok 12, tepi panel 12, tepi dialog 20.
+
+| Jendela | Panel kiri | Panel kanan | Kanvas bebas | Aplikasi sekarang |
+|---|---|---|---|---|
+| 1024 × 640 | 264 | 240 | 520 × 568 | 476 × 596 |
+| 1440 × 900 | 312 | 264 | 864 × 828 | 892 × 856 |
+| 1920 × 1080 | 312 | 264 | 1344 × 1008 | 1372 × 1036 |
+
+- Batasnya satu: di bawah lebar 1280 dipakai ukuran ringkas. Isi panel tidak berubah, hanya lebarnya.
+- Panel kiri dapat ditarik 240 sampai 420, panel kanan 240 sampai 360. Kanvas tidak pernah lebih sempit dari 360: bila tarikan melewatinya, tarikan berhenti.
+- Satuan adalah titik logis. Garis dan alas dibulatkan ke piksel perangkat: `max(1, round(lebar × skala))`, supaya tajam di 125% dan 150%.
+- Baris dan kontrol 28. Sasaran klik paling kecil 24 × 24. Tombol di bilah saling bersentuhan, jadi tooltip tidak berkedip di sela-selanya.
+- **Kepadatan disengaja.** Inspector menampilkan posisi, ukuran, layout, fill dan judul Stroke tanpa menggulir pada tinggi 640. Yang jarang dipakai muncul lewat tombol tambah di judul seksi.
+
+## Elevation & Depth
+
+Kedalaman punya dua cara, tidak pernah bersamaan:
+
+| Lapisan | Cara | Nilai |
+|---|---|---|
+| Panel ke kanvas, seksi ke seksi | Garis | 1, `line` |
+| Menu, popover, pesan | Cincin dan bayangan | Cincin putih 9%, bayangan hitam: blur 24, turun 8, alpha 0,36 |
+| Dialog | Cincin, bayangan, tirai | Bayangan: blur 48, turun 16, alpha 0,48. Tirai hitam hangat 56% |
+
+Tidak ada blur latar. Host hanya menyediakannya di macOS, dan tidak ada isi di balik panel yang perlu terlihat.
+
+## Shapes
+
+- `tick` 3 untuk swatch, badge dan label agen. `control` 5 untuk kontrol. `pop` 8 untuk kartu, menu dan pesan. `dialog` 12.
+- Radius bersarang dihitung: radius dalam = radius luar − jarak. Contoh: tombol di dalam menu beradius 8 dengan tepi 4 memakai 4.
+- Panel, baris daftar dan baris status tidak membulat. Bentuk pil tidak dipakai kecuali sakelar.
+
+### Ikonografi
+
+- Satu set garis: Lucide yang sudah ada di `app/assets/icons`, grid 24, digambar 16 dengan garis 1,75, warna `ink-2`. Di baris daftar 14.
+- Ikon buatan sendiri hanya untuk konsep Nalarupa: bilah, kawung terisi, kawung garis, dan petak perataan.
+- Ikon tanpa teks hanya untuk alat dan aksi yang berulang, dan selalu punya nama aksesibilitas serta tooltip berisi pintasannya. Aksi yang jarang ditulis dengan kata.
+- Satu konsep, satu ikon. Jam berarti "menunggu". Jam mundur berarti "salinan pemulihan". Perisai berarti "minta izin".
+
+## Components
+
+Lihat semuanya sekaligus di [lembar komponen](mockups/kit.html) ([gambar](mockups/png/15-komponen.png)). Perilakunya ada di [EXPERIENCE.md#component-patterns](EXPERIENCE.md#component-patterns).
+
+### Tombol
+
+Untuk aksi. Pindah tempat memakai baris atau tab, bukan tombol. Varian: `button-primary`, `button`, `button-quiet`, `button-danger`, `button-stop`, `icon-button`. **Tidak ada varian lain.**
+
+| Varian | Kapan | Contoh |
+|---|---|---|
+| `button-primary` | Satu aksi yang paling mungkin diinginkan di permukaan itu. Paling banyak satu | "Save", "Open copy" |
+| `button` | Bawaan | "Go to main", "Cancel" |
+| `button-quiet` | Pendamping yang boleh terlewat | "Show changes", "Show in folder" |
+| `button-danger` | Menghilangkan pekerjaan yang tidak dapat di-undo | "Don't save", "Discard copy…" |
+| `button-stop` | Hanya untuk Stop: ikon persegi dan kata, tinggi 24. Setelah ditekan menjadi "Stopping…" warna `ink-off` | "Stop", "Stop all" |
+
+- Di atas `raised`, tombol memakai `button-on-raised`. Tanpa itu tombolnya tidak terlihat.
+- **Kartu izin tidak punya tombol utama.** "Deny" dan "Allow once" setara, supaya warna tidak mendorong jawaban.
+- Tombol yang menghilangkan pekerjaan berada di sisi kiri dialog, jauh dari aksi utama.
+- Benar: `Don't save` (danger, kiri) … `Cancel`, `Save` (utama). Salah: `Cancel`, `Save`, `Don't save` berjajar dengan bobot sama.
+
+### Field
+
+Isi `well` dan **satu garis alas** di bawah, bukan kotak penuh. Kotak penuh menggambar empat garis untuk setiap field, dan Inspector memuat belasan field sekaligus. Garis alas berasio 3,3 : 1 terhadap isi field dan 3,7 : 1 terhadap panel.
+
+| Keadaan | Tampilan |
+|---|---|
+| Diam, hover | Alas 1, lalu isi menjadi `hover` |
+| Mengedit | Cincin fokus menggantikan alas |
+| Campuran | Teks "Mixed" warna `ink-3` |
+| Menunggu agen | Nilai baru tampil penuh, alas putus-putus `you-lift` tebal 2, ikon jam |
+| Tidak diterima | Alas `danger` tebal 2, kalimat di bawahnya, nilai lama disebut |
+| Mati | Tanpa isi, teks `ink-off` |
+
+Satu huruf atau ikon di kiri adalah gagang geser angka. Satuan atau mode ("Fixed", "Hug", "Fill", "100%") ada di kanan dan dapat ditekan bila berupa pilihan.
+
+### Tab, segmented, sakelar
+
+- **Tab** mengganti isi panel. Aktif ditandai alas. Dipakai untuk Agent, Layers, Slides.
+- **Segmented** memilih satu dari 2 sampai 6 nilai pendek. Aktif ditandai isi `hover`. Lebih dari 6: pakai menu.
+- **Sakelar** untuk nyala atau mati yang langsung berlaku. **Kotak centang** untuk pilihan yang baru berlaku setelah tombol ditekan.
+
+### Baris
+
+| Keadaan | Tampilan |
+|---|---|
+| Hover | `press`, ikon mata muncul |
+| Terpilih | `you-tint` dan garis kiri 2 `you-lift` |
+| Fokus keyboard | Cincin fokus, terpisah dari terpilih |
+| Tersembunyi | Teks `ink-3`, ikon mata tercoret tetap terlihat. Bukan `ink-off`, karena barisnya tetap dapat dipakai |
+| Sasaran lepas | Garis 2 di tepi, atau bingkai bila masuk ke dalam |
+
+Warna baris berganti seketika, tanpa transisi.
+
+### Tanda di kanvas
+
+![Edit pengguna menunggu, pratinjau agen berjalan](mockups/png/05-edit-menunggu.png)
+
+*Kiri atas: edit Anda yang menunggu. Bawah: pratinjau Candra. Inspector dan baris status menyebut hal yang sama.*
+
+| Tanda | Bentuk | Tebal |
+|---|---|---|
+| Seleksi Anda | Garis `you` dengan hairline putih di luarnya, supaya terbaca di atas karya gelap | 1,5 + 1 |
+| Handle | Persegi putih 8, tepi `you`. Handle tengah hilang bila sisi di layar kurang dari 40 | 1 |
+| Edit Anda yang menunggu | Putus-putus `you` dan putih bergantian di posisi baru, label "Waiting for Candra" | 1,5 |
+| Pratinjau agen | Putus-putus warna agen dan putih bergantian | 1,5 |
+| Baru disimpan agen | Garis utuh warna agen dengan hairline putih, hilang setelah 0,9 detik | 1,5 + 1 |
+| Lihat perubahan, milik agen | Garis yang sama, menetap, dengan bilah kecil di luar sudut kiri atas | 1,5 + 1 |
+| Tepi setiap frame teratas | Garis `canvas-line` | 1 |
+| Lihat perubahan, sudah Anda ubah | Garis `you`, tanpa bilah, label "You edited this" | 1,5 + 1 |
+| Garis bantu | `guide` | 1 |
+
+**Aturan bentuk: putus-putus berarti belum menjadi isi dokumen. Garis utuh berarti sudah.** Aturan ini berlaku untuk pengguna dan agen. Pola putus-putus: 5 warna, 4 putih. Putihnya bagian dari pola, bukan garis di belakangnya, supaya tetap terbaca putus-putus di atas karya gelap.
+
+- **Tidak ada sapuan warna di atas karya.** Aplikasi sekarang menutup seluruh frame dengan cahaya ungu dan jingga selama agen bekerja, tepat saat pengguna ingin menilai warnanya.
+- Label agen: tinggi 20, satu per agen. Label pindah sisi di dekat tepi kanvas. Bila dua label bertabrakan, keterangan keadaan dihilangkan lebih dulu, lalu label digeser ke bawah.
+- Paling banyak 60 garis sekaligus. Di atas itu, satu kotak gabungan dengan jumlah, misalnya "143 layers". `v.canvas` milik host membatasi 256 goresan per kotak.
+
+### Dialog, pesan, banner
+
+- **Dialog** 440 sampai 540, pengaturan 720 sampai 800. Judul berupa pertanyaan atau pernyataan lengkap. Satu lapis saja.
+- **Pesan** 344 di kanan bawah kanvas, paling banyak tiga.
+- **Banner** satu baris di bawah bilah atas, untuk keadaan dokumen yang menetap.
+
+### Keadaan interaksi
+
+| Keadaan | Aturan |
+|---|---|
+| Hover | Permukaan naik satu tingkat. Bukan garis, bukan perbesaran |
+| Tekan | `press`, dan teks tombol utama tetap |
+| Fokus keyboard | Cincin 2 `you-lift`, jarak 1. Di kanvas: garis 2 `you` di sisi dalam tepi kanvas |
+| Mati | Warna `ink-off`, bukan transparansi. Alasan mati ada di tooltip |
+| Sibuk | Label berganti menjadi kata kerja berjalan, misalnya "Saving…". Lebar tombol tetap |
+
+### Gerak
+
+Gerak menjawab "dari mana ini datang" atau "apakah tekanan saya diterima". Di luar itu tidak ada gerak.
+
+| Token | Masuk / keluar | Kurva | Dipakai untuk |
+|---|---|---|---|
+| `tint` | 120 / 120 ms | ease-out | Warna tombol dan field |
+| `pop` | 150 / 110 ms | keluar cepat | Menu dan popover, dari titik pemicunya, skala 0,97 |
+| `sheet` | 200 / 140 ms | keluar cepat | Dialog dan tirainya bersama, pesan |
+| `camera` | 220 ms | masuk dan keluar halus | Zoom ke seluruh isi, pergi ke agen |
+| `agent` | 240 ms | masuk dan keluar halus | Bilah berpindah |
+| `kept` | tahan 900 ms, pudar 200 ms | linear | Garis "baru disimpan" |
+| `insert` | 180 ms | keluar cepat | Layer baru buatan agen muncul: naik 6 dan memudar masuk (GFX-24). Semua layer dalam satu langkah bersama, tanpa bergiliran |
+
+- **Aksi dari keyboard tidak beranimasi.** Hasilnya tampil di frame berikutnya.
+- Sorotan menu dan daftar tidak beranimasi.
+- Bilah agen yang diam benar-benar diam. Tidak ada ayunan, denyut, jejak atau riak.
+- Pegas host dipakai tanpa pantulan, dengan durasi di atas.
+- **Reduced motion** mematikan semuanya, termasuk pudar (UIX-28). Di host berarti `MotionPref.Instant`, bukan `Reduced`, karena `Reduced` tetap menjalankan pudar dan gulir. Bilah langsung berada di tempat baru, dan garis "baru disimpan" tampil 1,5 detik lalu hilang.
+
+### Mewujudkan di host Blood
+
+Dibaca dari `pkg/ui` v0.0.25, belum dijalankan. Kemampuan yang kosong ada di [batas host](decisions-and-handoff.md#batas-host).
+
+| Rancangan | Cara di host |
+|---|---|
+| Warna hover dan tekan | `Style.hover_bg`, `pressed_bg` |
+| Garis alas field dan tab | Persegi tersendiri. `border_w` hanya seragam di empat sisi |
+| Bayangan | `shadow_blur`, `shadow_dy`, `shadow_alpha`. Hitam saja |
+| Cincin fokus | Host menggambar 1,5 pt warna teks 80%, berjarak 2. Itu dapat diterima sampai warna dan tebalnya dapat diatur |
+| Bobot | `FACE_REGULAR`, `FACE_MEDIUM`, `FACE_SEMIBOLD`, `FACE_MONO` |
+| Teks terpotong | `EllipsisEnd` dan `EllipsisMiddle` di `ui.tokens` |
+| Putus-putus | `dash_period` di `ui.canvas` |
+| Ikon SVG | Digambar rasterizer sendiri per skala, atau goresan kanvas |
+
+## Do's and Don'ts
+
+| Lakukan | Jangan |
+|---|---|
+| Rujuk token menurut peran: `{colors.ink-2}` | Menulis heksadesimal di kode tampilan |
+| Satu `button-primary` per permukaan | Dua tombol jingga berdampingan |
+| Tulis keadaan sebagai kata: "Unsaved changes" | Mengandalkan titik berwarna |
+| Beri nama agen di sebelah warnanya | Titik warna tanpa nama |
+| Garis putus-putus untuk yang belum tersimpan di dokumen | Transparansi atau sapuan warna di atas karya |
+| `raised` untuk kartu di atas `panel` | Kartu di dalam kartu |
+| Biarkan ruang kosong di panel | Mengisi panel kosong dengan ilustrasi atau daftar pintasan |
+| Cincin fokus terlihat di setiap kontrol | Menghapus cincin karena "mengganggu" |
+| Uji di 1024 × 640 lebih dulu | Merancang di 1920 lalu mengecilkan |
